@@ -210,6 +210,14 @@ class DocumentTab(QWidget):
                     self.view.fit_width()
                 self.view.go_to_page(0)
 
+                def settle_fit() -> None:
+                    if self.view.fit_mode == "width":
+                        self.view.fit_width()
+                    elif self.view.fit_mode == "page":
+                        self.view.fit_page()
+
+                QTimer.singleShot(650, settle_fit)
+
             QTimer.singleShot(180, initial_view)
         self.history = [self.view.current_page]
         self.history_pos = 0
