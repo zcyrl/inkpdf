@@ -42,6 +42,22 @@ Both `python -m inkipdf` (the main package) and `python -m inkpdf` (a tiny
 compatibility alias) work. `--page N` opens at page N. PDFs can also be opened from the File menu,
 recent-files list, drag-and-drop, or the command line.
 
+## Install as a desktop app
+
+```bash
+cd /home/vom/inkpdf
+./packaging/install-desktop.sh
+```
+
+This installs a launcher in `~/.local/share/applications/inkpdf.desktop`, the
+hand-drawn orange fountain-pen icon into the user's hicolor theme at every common
+size (plus SVG), a `~/.local/bin/inkpdf` command, and refreshes the desktop/icon
+caches. InkPDF then appears in the application launcher and opens PDFs from the
+file manager through its PDF MIME association.
+
+The icon is also bundled in `inkipdf/assets/icons/` and is set as the Qt window
+icon, so it works even when the desktop theme is not refreshed yet.
+
 ## Test
 
 ```bash
