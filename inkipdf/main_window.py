@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from PyQt6.QtCore import QSize, Qt, QTimer
-from PyQt6.QtGui import QAction, QActionGroup, QDesktopServices, QKeySequence
+from PyQt6.QtGui import QAction, QActionGroup, QDesktopServices, QIcon, QKeySequence
 from PyQt6.QtWidgets import (QApplication, QFileDialog, QInputDialog, QLabel,
                              QLineEdit, QMainWindow, QMessageBox, QTabWidget,
                              QTextEdit, QToolBar, QToolButton, QWidget)
@@ -42,6 +42,12 @@ class MainWindow(QMainWindow):
         self.settings = settings
         self.worker = worker
         self.setWindowTitle("InkPDF")
+        icon = QApplication.windowIcon()
+        if icon.isNull():
+            bundled = Path(__file__).resolve().parent / "assets" / "icons" / "inkpdf.png"
+            icon = QIcon(str(bundled)) if bundled.exists() else QIcon.fromTheme("inkpdf")
+            QApplication.setWindowIcon(icon)
+        self.setWindowIcon(icon)
         self.resize(1500, 950)
         self.setAcceptDrops(True)
         self.presentation = False

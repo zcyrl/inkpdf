@@ -5,8 +5,10 @@ from __future__ import annotations
 import argparse
 import sys
 
-from PyQt6.QtCore import QTimer
-from PyQt6.QtGui import QGuiApplication
+from pathlib import Path
+
+from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtGui import QGuiApplication, QIcon
 from PyQt6.QtWidgets import QApplication
 
 from .main_window import MainWindow
@@ -33,12 +35,16 @@ def main(argv: list[str] | None = None) -> int:
         print(f"InkPDF {__version__}")
         return 0
     QGuiApplication.setHighDpiScaleFactorRoundingPolicy(
-        QGuiApplication.HighDpiScaleFactorRoundingPolicy.PassThrough
+        Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
     )
     app = QApplication([sys.argv[0], *qt_args])
     app.setApplicationName("InkPDF")
     app.setApplicationDisplayName("InkPDF")
     app.setOrganizationName("InkPDF")
+    app.setDesktopFileName("inkpdf")
+    icon_path = Path(__file__).resolve().parent / "assets" / "icons" / "inkpdf.png"
+    if icon_path.exists():
+        app.setWindowIcon(QIcon(str(icon_path)))
     settings = Settings.load()
     apply_dark(app)
 

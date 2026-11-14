@@ -26,7 +26,7 @@ inkpdf = "inkipdf.app:main"
 include = ["inkipdf*", "inkpdf*"]
 
 [tool.setuptools.package-data]
-inkipdf = ["assets/fonts/*.ttf"]
+inkipdf = ["assets/fonts/*.ttf", "assets/icons/*.png", "assets/icons/*.svg"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
