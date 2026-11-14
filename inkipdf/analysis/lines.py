@@ -6,6 +6,7 @@ import statistics
 from dataclasses import dataclass, replace
 from typing import Iterable
 
+import numpy as np
 import pymupdf
 
 _LINE_CHARS = frozenset("._…-—–‒―⋅·•")
@@ -48,6 +49,10 @@ def _extract_vector_segments(page: pymupdf.Page) -> list[tuple[float, float, flo
         drawings = []
 
     for drawing in drawings:
+        fill = drawing.get("fill")
+        if fill is not None and all(float(channel) > 0.92 for channel in fill):
+            # White watermark/background boxes are not answer lines.
+            continue
         items = drawing.get("items") or []
         added_from_items = False
         for item in items:
@@ -132,6 +137,88 @@ def _extract_text_segments(page: pymupdf.Page) -> list[tuple[float, float, float
                     y = float(bbox[3])
                 if x1 - x0 > 0.05:
                     segments.append((x0, x1, y))
+    return segments
+
+
+def _extract_raster_segments(page: pymupdf.Page) -> list[tuple[float, float, float]]:
+    """Find answer lines in scanned/image-only pages.
+
+    The page is rendered at a modest resolution, then each row is reduced to
+    long dark horizontal runs (small gaps are merged so dotted and dashed
+    lines become one span).  Text rows are rejected by their vertical
+    thickness; raster lines are returned in PDF points.
+    """
+    if page.rotation:
+        # Rotated scanned pages are uncommon; vector/text detection still
+        # applies there.  Avoid returning display-space lines that would be
+        # rotated twice by the worker.
+        return []
+    try:
+        base_dpi = 150.0
+        longest = max(page.rect.width, page.rect.height)
+        dpi = min(base_dpi, 2300.0 * 72.0 / max(1.0, longest))
+        dpi = max(96.0, dpi)
+        dpi = int(round(dpi))
+        pix = page.get_pixmap(dpi=dpi, alpha=False, colorspace=pymupdf.csRGB)
+    except Exception:
+        return []
+    width, height, stride = pix.width, pix.height, pix.stride
+    if width < 40 or height < 40:
+        return []
+    raw = np.frombuffer(pix.samples, dtype=np.uint8)
+    if stride < width * 3:
+        return []
+    rgb = raw.reshape(height, stride)[:, : width * 3].reshape(height, width, 3)
+    gray = rgb.astype(np.float32).mean(axis=2)
+    sample = gray[:: max(1, height // 80), :: max(1, width // 80)]
+    background = float(np.median(sample))
+    if background >= 100.0:
+        threshold = min(205.0, background - 42.0)
+    else:
+        threshold = min(235.0, background + 55.0)
+    dark = gray < threshold
+    scale = 72.0 / dpi
+    min_span = max(80, int(width * 0.16))
+    gap_px = max(6, int(round(6.0 * dpi / 72.0)))
+    candidates: list[tuple[int, int, int]] = []
+    row_counts = dark.sum(axis=1)
+    for y in np.flatnonzero(row_counts >= 10):
+        xs = np.flatnonzero(dark[y])
+        if xs.size < 2:
+            continue
+        breaks = np.flatnonzero(np.diff(xs) > gap_px)
+        starts = np.concatenate(([0], breaks + 1))
+        ends = np.concatenate((breaks, [xs.size - 1]))
+        best_x0 = best_x1 = 0
+        best_len = 0
+        for left, right in zip(starts, ends):
+            x0 = int(xs[left])
+            x1 = int(xs[right])
+            length = x1 - x0
+            if length > best_len:
+                best_len = length
+                best_x0, best_x1 = x0, x1
+        if best_len >= min_span:
+            candidates.append((int(y), best_x0, best_x1))
+    if not candidates:
+        return []
+    groups: list[list[tuple[int, int, int]]] = []
+    for item in candidates:
+        if groups and item[0] - groups[-1][-1][0] <= 3:
+            groups[-1].append(item)
+        else:
+            groups.append([item])
+    segments: list[tuple[float, float, float]] = []
+    for group in groups:
+        # Text runs are >6 pixels tall at 150 dpi; a rule is 1-3 pixels.
+        if len(group) > 6:
+            continue
+        best = max(group, key=lambda item: item[2] - item[1])
+        x0, x1 = best[1], best[2]
+        if x1 - x0 < max(min_span, width * 0.20):
+            continue
+        y = (group[0][0] + group[-1][0]) / 2.0
+        segments.append((x0 * scale, x1 * scale, y * scale))
     return segments
 
 
@@ -270,6 +357,22 @@ def detect_answer_blocks(
     """Detect answer lines on a page and group them into answer blocks."""
     raw_segments = _extract_vector_segments(page) + _extract_text_segments(page)
     merged = _merge_segments(raw_segments)
+    # Raster scanning is a fallback for image-only/scanned pages.  On normal
+    # pages the text/vector pass is authoritative, and rendering the page
+    # would only add noise (title rules, borders) and cost.
+    if len(merged) < 2:
+        raster = _extract_raster_segments(page)
+        if raster:
+            for x0, x1, y in raster:
+                duplicate = False
+                for vx0, vx1, vy in merged:
+                    overlap = min(x1, vx1) - max(x0, vx0)
+                    if abs(y - vy) <= 2.0 and overlap > 0.45 * max(1.0, min(x1 - x0, vx1 - vx0)):
+                        duplicate = True
+                        break
+                if not duplicate:
+                    merged.append((x0, x1, y))
+    merged.sort(key=lambda item: (item[2], item[0]))
     initial_lines = [
         AnswerLine(page=page_number, x0=x0, x1=x1, y=y)
         for x0, x1, y in merged

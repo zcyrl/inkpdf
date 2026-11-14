@@ -88,7 +88,11 @@ class EditTextTool(BaseTool):
         if self.tab.tool is not self:
             return
         if not data.get("found"):
-            self.tab.message("No text found there")
+            self.tab.message(
+                "No text layer there — this page is scanned. "
+                "Use Write (W) to type on its printed lines with your handwriting font, "
+                "or Tools → OCR current page."
+            )
             return
         style = dict(data.get("style") or {})
         line = dict(data.get("line") or {})

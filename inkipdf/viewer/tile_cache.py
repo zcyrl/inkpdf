@@ -45,7 +45,7 @@ class TileCache:
         for key in [
             key
             for key in self._items
-            if isinstance(key, tuple) and len(key) > 2 and key[0] == doc_id and key[2] == page
+            if isinstance(key, tuple) and len(key) > 1 and key[0] == doc_id and key[1] == page
         ]:
             image = self._items.pop(key)
             self._bytes -= int(image.sizeInBytes())

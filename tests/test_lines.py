@@ -91,3 +91,28 @@ def test_empty_page_returns_empty_list() -> None:
         assert detect_answer_lines(page, page_number=0) == []
     finally:
         doc.close()
+
+
+def test_scanned_page_finds_raster_answer_lines() -> None:
+    """Image-only pages get answer lines from the rendered page, not text/vectors."""
+    doc = pymupdf.open()
+    try:
+        page = doc.new_page(width=595.0, height=842.0)
+        pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 595, 842), False)
+        pix.clear_with(255)
+        # Dotted rules, like the scanned past-paper answer lines.
+        for y in (300, 330, 360):
+            for x in range(80, 520, 3):
+                for dy in (0, 1):
+                    pix.set_pixel(x, y + dy, (25, 25, 25))
+        page.insert_image(page.rect, pixmap=pix)
+
+        lines, blocks = detect_answer_blocks(page, page_number=0)
+        assert len(lines) >= 3
+        assert len({round(line.y, 1) for line in lines}) >= 3
+        assert len(blocks) == 1
+        for line in lines:
+            assert line.x1 - line.x0 >= 300.0
+            assert line.pitch > 0.0
+    finally:
+        doc.close()
