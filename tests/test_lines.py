@@ -1,0 +1,93 @@
+"""Tests for answer-line detection, block grouping, snapping, and navigation."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pymupdf
+import pytest
+
+from inkipdf.analysis.lines import (
+    adjacent_line,
+    detect_answer_blocks,
+    detect_answer_lines,
+    nearest_line,
+)
+
+
+@pytest.mark.parametrize("sample_key", ["a", "b", "c"])
+def test_answer_line_counts_and_blocks(sample_paths: dict[str, Path], sample_key: str) -> None:
+    """Samples a, b, and c each detect 8 merged answer lines grouped into 2 blocks."""
+    doc = pymupdf.open(sample_paths[sample_key])
+    try:
+        page = doc[0]
+        lines, blocks = detect_answer_blocks(page, page_number=0)
+        direct_lines = detect_answer_lines(page, page_number=0)
+
+        assert len(lines) == 8
+        assert len(direct_lines) == 8
+        assert len(blocks) == 2
+        for block in blocks:
+            assert block.pitch > 0.0
+            assert len(block.lines) == 4
+        for line in lines:
+            assert line.block_id in (0, 1)
+            assert line.pitch == pytest.approx(24.0, abs=1.0)
+            assert line.x1 - line.x0 >= 40.0
+    finally:
+        doc.close()
+
+
+def test_nearest_line_snapping_and_adjacent(sample_paths: dict[str, Path]) -> None:
+    """nearest_line snaps within 14pt vertically and adjacent_line navigates within blocks."""
+    doc = pymupdf.open(sample_paths["a"])
+    try:
+        lines = detect_answer_lines(doc[0], page_number=0)
+        first = lines[0]
+        mid_x = 0.5 * (first.x0 + first.x1)
+
+        snapped = nearest_line(lines, mid_x, first.y + 11.5)
+        assert snapped is not None
+        assert abs(snapped.y - (first.y + 11.5)) <= 14.0
+        assert snapped == first
+
+        # Outside vertical tolerance (> 14pt from first and > 14pt from any line above)
+        assert nearest_line(lines, mid_x, first.y - 20.0) is None
+        # Outside horizontal margin
+        assert nearest_line(lines, first.x0 - 20.0, first.y) is None
+
+        # Adjacent navigation within block 0
+        second = adjacent_line(lines, first, 1)
+        assert second == lines[1]
+        back_to_first = adjacent_line(lines, second, -1)
+        assert back_to_first == first
+        assert adjacent_line(lines, first, -1) is None
+        assert adjacent_line(lines, first, 0) is None
+        # End of block 0 (index 3) does not cross into block 1
+        assert adjacent_line(lines, lines[3], 1) is None
+    finally:
+        doc.close()
+
+
+def test_rotated_page_does_not_crash(sample_paths: dict[str, Path]) -> None:
+    """Running line detection on a 90-degree rotated page completes without error."""
+    doc = pymupdf.open(sample_paths["e"])
+    try:
+        lines, blocks = detect_answer_blocks(doc[0], page_number=0)
+        assert isinstance(lines, list)
+        assert isinstance(blocks, list)
+    finally:
+        doc.close()
+
+
+def test_empty_page_returns_empty_list() -> None:
+    """A page with no drawings and no text returns empty lists for lines and blocks."""
+    doc = pymupdf.open()
+    try:
+        page = doc.new_page(width=595.0, height=842.0)
+        lines, blocks = detect_answer_blocks(page, page_number=0)
+        assert lines == []
+        assert blocks == []
+        assert detect_answer_lines(page, page_number=0) == []
+    finally:
+        doc.close()

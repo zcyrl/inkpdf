@@ -1,0 +1,1 @@
+"""QGraphicsView based page viewer."""
