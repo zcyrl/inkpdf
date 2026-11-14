@@ -135,7 +135,11 @@ class WriteTool(BaseTool):
 
     def _toggle_caret(self) -> None:
         self.caret_on = not self.caret_on
-        self._update_preview()
+        if self.active and self.page is not None and 0 <= self.page < len(self.view.pages):
+            x, top, bottom = self._caret_xy()
+            self.view.pages[self.page].set_caret(
+                (x, top, bottom) if self.caret_on else None
+            )
 
     def _clear_preview(self) -> None:
         if self.page is not None and 0 <= self.page < len(self.view.pages):
@@ -169,6 +173,8 @@ class WriteTool(BaseTool):
 
     def _begin_rewrite(self, page: int, lines: list[dict[str, Any]],
                        target: dict[str, Any]) -> None:
+        if self.tab.tool is not self:
+            return
         data = target.get("data") or {}
         first = (data.get("lines") or [{}])[0]
         self._pending = (page, float(first.get("x", 40)), float(first.get("y", 100)))
@@ -189,7 +195,7 @@ class WriteTool(BaseTool):
         self.tab.message("Re-opened your writing — edit and press Esc to save")
 
     def _begin(self, page: int, lines: list[dict[str, Any]]) -> None:
-        if self._pending is None:
+        if self.tab.tool is not self or self._pending is None:
             return
         pending_page, x, y = self._pending
         self._pending = None

@@ -23,6 +23,13 @@ class SnapshotTool(BaseTool):
     def activate(self) -> None:
         self.tab.message("Snapshot: drag a region to copy it as an image")
 
+    def deactivate(self) -> None:
+        if self.page is not None and 0 <= self.page < len(self.view.pages):
+            self.view.pages[self.page].set_preview(shapes=[])
+        self.page = None
+        self.start = None
+        self.end = None
+
     def mouse_press(self, page: int | None, point: QPointF | None, event: Any) -> bool:
         if page is None or point is None or event.button() != Qt.MouseButton.LeftButton:
             return False

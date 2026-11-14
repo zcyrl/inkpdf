@@ -7,6 +7,7 @@ the ``result`` signal.
 
 from __future__ import annotations
 
+import itertools
 import queue
 import re
 import shutil
@@ -43,7 +44,7 @@ class DocState:
     password: str
     doc: pymupdf.Document
     pages: list[PageGeom]
-    annot_map: dict[str, list[pymupdf.Annot]] = field(default_factory=dict)
+    annot_map: dict[str, list[int]] = field(default_factory=dict)
     toc: list[list[Any]] = field(default_factory=list)
     encrypted: bool = False
 
@@ -94,7 +95,8 @@ class PdfWorker(QThread):
 
     def __init__(self, parent: Any = None) -> None:
         super().__init__(parent)
-        self._queue: queue.Queue[tuple[str, dict[str, Any]]] = queue.Queue()
+        self._queue: queue.PriorityQueue[tuple[int, int, str, dict[str, Any]]] = queue.PriorityQueue()
+        self._seq = itertools.count()
         self._stop = False
         self._docs: dict[str, DocState] = {}
         self._gen: dict[str, int] = {}
@@ -135,8 +137,26 @@ class PdfWorker(QThread):
             self._gen[doc_id] = max(self._gen.get(doc_id, 0), int(payload.get("gen", 0)))
         if kind == "search" and doc_id:
             self._search_token[doc_id] = token
-        self._queue.put((kind, payload))
+        self._queue.put((self._priority(kind), next(self._seq), kind, payload))
         return token
+
+    @staticmethod
+    def _priority(kind: str) -> int:
+        # Lower is more urgent.  Interactive results must never wait behind
+        # a backlog of thumbnail or study-scan jobs.
+        if kind in {"words", "links", "open_document", "close_document",
+                    "apply_op", "rebuild", "save", "ocr_page", "pick_style",
+                    "background", "sample_pixel", "form_fields", "set_form"}:
+            return 0
+        if kind in {"render", "snapshot", "export_answers"}:
+            return 1
+        if kind in {"search", "export_png", "print_pages"}:
+            return 2
+        if kind == "thumbnail":
+            return 8
+        if kind == "detect_questions":
+            return 9
+        return 3
 
     def stop(self) -> None:
         self._stop = True
@@ -144,7 +164,7 @@ class PdfWorker(QThread):
     def run(self) -> None:
         while not self._stop:
             try:
-                kind, payload = self._queue.get(timeout=0.1)
+                _priority, _seq, kind, payload = self._queue.get(timeout=0.1)
             except queue.Empty:
                 continue
             if kind == "quit":
@@ -687,7 +707,7 @@ class PdfWorker(QThread):
                 temporary_doc = pymupdf.open(stream=state.base_bytes, filetype="pdf")
                 if temporary_doc.needs_pass and state.password:
                     temporary_doc.authenticate(state.password)
-            annot_map: dict[str, list[pymupdf.Annot]] = {}
+            annot_map: dict[str, list[int]] = {}
             for raw in _effective_ops(list(ops)):
                 try:
                     pdf_ops.apply_operation(temporary_doc, raw, annot_map)

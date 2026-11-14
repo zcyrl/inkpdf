@@ -5,7 +5,8 @@ from __future__ import annotations
 from typing import Any
 
 from PyQt6.QtCore import QPointF, QRectF, Qt
-from PyQt6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPen, QPolygonF
+from PyQt6.QtGui import (QColor, QFont, QFontMetricsF, QImage, QPainter,
+                         QPainterPath, QPen, QPolygonF)
 from PyQt6.QtWidgets import QGraphicsObject
 
 from .. import fonts_ui
@@ -32,6 +33,9 @@ class PageItem(QGraphicsObject):
         self.preview_strokes: list[dict[str, Any]] = []
         self.preview_shapes: list[dict[str, Any]] = []
         self.caret: tuple[float, float, float] | None = None
+        self._preview_dirty = QRectF()
+        self._selection_dirty = QRectF()
+        self._search_dirty = QRectF()
         self.setFlag(QGraphicsObject.GraphicsItemFlag.ItemUsesExtendedStyleOption, True)
 
     # -- geometry --------------------------------------------------------
@@ -46,6 +50,9 @@ class PageItem(QGraphicsObject):
             return
         self.prepareGeometryChange()
         self.zoom = zoom
+        self._preview_dirty = QRectF()
+        self._selection_dirty = QRectF()
+        self._search_dirty = QRectF()
         self.update()
 
     def to_page(self, point: QPointF) -> QPointF:
@@ -68,13 +75,34 @@ class PageItem(QGraphicsObject):
         self.quality = ""
         self.update()
 
+    def _screen_rects(self, rects: list[QRectF]) -> QRectF:
+        zoom = self.zoom
+        result = QRectF()
+        for box in rects:
+            target = QRectF(box.x() * zoom, box.y() * zoom,
+                            box.width() * zoom, box.height() * zoom)
+            result = target if result.isNull() else result.united(target)
+        return result
+
     def set_selection(self, rects: list[QRectF]) -> None:
+        old = self._selection_dirty
         self.selection_rects = rects
-        self.update()
+        new = self._screen_rects(rects)
+        self._selection_dirty = new
+        if old.isNull() and new.isNull():
+            return
+        dirty = old if new.isNull() else (new if old.isNull() else old.united(new))
+        self.update(dirty.adjusted(-1, -1, 1, 1))
 
     def set_search(self, rects: list[QRectF]) -> None:
+        old = self._search_dirty
         self.search_rects = rects
-        self.update()
+        new = self._screen_rects(rects)
+        self._search_dirty = new
+        if old.isNull() and new.isNull():
+            return
+        dirty = old if new.isNull() else (new if old.isNull() else old.united(new))
+        self.update(dirty.adjusted(-2, -2, 2, 2))
 
     def set_debug(self, words: list[QRectF], lines: list[tuple[float, float, float]],
                   enabled: bool) -> None:
@@ -83,10 +111,65 @@ class PageItem(QGraphicsObject):
         self.show_debug = enabled
         self.update()
 
+    def set_caret(self, caret: tuple[float, float, float] | None) -> None:
+        old = self.caret
+        self.caret = caret
+        regions = []
+        for value in (old, caret):
+            if value is None:
+                continue
+            x, top, bottom = value
+            regions.append(QRectF((x - 4) * self.zoom, (top - 2) * self.zoom,
+                                  9 * self.zoom, (bottom - top + 4) * self.zoom))
+        if regions:
+            rect = regions[0]
+            for region in regions[1:]:
+                rect = rect.united(region)
+            self.update(rect)
+        else:
+            self.update()
+
+    def _preview_rect(self) -> QRectF:
+        zoom = self.zoom
+        rect = QRectF()
+        for line in self.preview_lines:
+            text = str(line.get("text", ""))
+            size = float(line.get("size", 12.0)) * zoom
+            x = float(line.get("x", 0)) * zoom
+            y = float(line.get("y", 0)) * zoom
+            font = fonts_ui.make_font(str(line.get("font_family", "Caveat")), size)
+            width = QFontMetricsF(font).horizontalAdvance(text) + size * 1.2
+            box = QRectF(x - 2, y - size * 1.25, width, size * 1.9)
+            rect = box if rect.isNull() else rect.united(box)
+        for shape in self.preview_shapes:
+            raw = shape.get("rect")
+            if raw is None:
+                continue
+            x0, y0, x1, y1 = [float(v) * zoom for v in raw]
+            box = QRectF(min(x0, x1), min(y0, y1), abs(x1 - x0), abs(y1 - y0))
+            box = box.adjusted(-6, -6, 6, 6)
+            rect = box if rect.isNull() else rect.united(box)
+        for stroke in self.preview_strokes:
+            points = stroke.get("points") or []
+            if not points:
+                continue
+            xs = [float(p[0]) * zoom for p in points]
+            ys = [float(p[1]) * zoom for p in points]
+            width = float(stroke.get("width", 2.0)) * zoom + 6
+            box = QRectF(min(xs) - width, min(ys) - width,
+                         max(xs) - min(xs) + width * 2, max(ys) - min(ys) + width * 2)
+            rect = box if rect.isNull() else rect.united(box)
+        if self.caret is not None:
+            x, top, bottom = self.caret
+            box = QRectF(x * zoom - 5, top * zoom - 3, 11, (bottom - top) * zoom + 6)
+            rect = box if rect.isNull() else rect.united(box)
+        return rect
+
     def set_preview(self, lines: list[dict[str, Any]] | None = None,
                     caret: tuple[float, float, float] | None = ...,  # type: ignore[assignment]
                     strokes: list[dict[str, Any]] | None = None,
                     shapes: list[dict[str, Any]] | None = None) -> None:
+        old_rect = self._preview_dirty
         if lines is not None:
             self.preview_lines = lines
         if caret is not ...:
@@ -95,7 +178,15 @@ class PageItem(QGraphicsObject):
             self.preview_strokes = strokes
         if shapes is not None:
             self.preview_shapes = shapes
-        self.update()
+        new_rect = self._preview_rect()
+        self._preview_dirty = new_rect
+        if old_rect.isNull() and new_rect.isNull():
+            self.update()
+            return
+        dirty = old_rect if new_rect.isNull() else (
+            new_rect if old_rect.isNull() else old_rect.united(new_rect)
+        )
+        self.update(dirty.adjusted(-3, -3, 3, 3))
 
     # -- painting --------------------------------------------------------
     def paint(self, painter: QPainter, option: Any, widget: Any = None) -> None:

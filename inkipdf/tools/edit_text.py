@@ -46,22 +46,34 @@ class EditTextTool(BaseTool):
 
     def deactivate(self) -> None:
         if self.active:
-            self._cancel()
+            self._commit(switch=False)
 
     def _toggle_caret(self) -> None:
         self.caret_on = not self.caret_on
-        self._update_preview()
+        if self.active and self.page is not None and 0 <= self.page < len(self.view.pages):
+            x = self._caret_x()
+            caret = (x, self.origin[1] - self.size * 0.9,
+                     self.origin[1] + self.size * 0.25) if self.caret_on else None
+            self.view.pages[self.page].set_caret(caret)
 
     def mouse_double_click(self, page: int | None, point: QPointF | None, event: Any) -> bool:
         if page is None or point is None:
             return False
+        if self.active:
+            self._commit(switch=False)
         self.view.setFocus()
         self.tab.request_pick_style(page, point.x(), point.y(), lambda data, p=page: self._picked(p, data))
         return True
 
     def mouse_press(self, page: int | None, point: QPointF | None, event: Any) -> bool:
         if self.active:
-            self._commit()
+            # Commit and hand this same press to Select, so a click-away
+            # immediately starts the next selection instead of eating it.
+            self._commit(switch=False)
+            self.tab.set_tool_name("select")
+            new_tool = self.tab.tool
+            if page is not None and point is not None and new_tool is not self:
+                new_tool.mouse_press(page, point, event)
             return True
         return False
 
@@ -73,6 +85,8 @@ class EditTextTool(BaseTool):
         )
 
     def _picked(self, page: int, data: dict[str, Any]) -> None:
+        if self.tab.tool is not self:
+            return
         if not data.get("found"):
             self.tab.message("No text found there")
             return
@@ -161,7 +175,11 @@ class EditTextTool(BaseTool):
         if self.page is not None and 0 <= self.page < len(self.view.pages):
             self.view.pages[self.page].set_preview(lines=[], caret=None, shapes=[])
 
-    def _commit(self) -> None:
+    def _switch_to_select(self) -> None:
+        if self.tab.tool is self:
+            self.tab.set_tool_name("select")
+
+    def _commit(self, switch: bool = True) -> None:
         if not self.active:
             return
         new_text = self.text
@@ -187,14 +205,20 @@ class EditTextTool(BaseTool):
                 float(self.style.get("char_spacing", 0.0)),
             )
             self.tab.push_op(op)
-            self.tab.message("Text line replaced")
+            self.view.clear_selection()
+            self.tab.message("Text line replaced — Select mode restored")
         self.tab.status_changed.emit()
+        if switch:
+            self._switch_to_select()
 
-    def _cancel(self) -> None:
+    def _cancel(self, switch: bool = True) -> None:
         self.active = False
         self._blink.stop()
         self._clear()
+        self.view.clear_selection()
         self.tab.status_changed.emit()
+        if switch:
+            self._switch_to_select()
 
     def key_press(self, event: Any) -> bool:
         if not self.active:
@@ -210,7 +234,7 @@ class EditTextTool(BaseTool):
             self._commit()
             return True
         if key == Qt.Key.Key_Escape:
-            self._cancel()
+            self._cancel(switch=True)
             return True
         if key == Qt.Key.Key_Backspace:
             if self.caret > 0:

@@ -26,6 +26,8 @@ class EyedropperTool(BaseTool):
         return True
 
     def _style_picked(self, page: int, point: QPointF, data: dict[str, Any]) -> None:
+        if self.tab.tool is not self:
+            return
         settings = self.tab.settings
         if not data.get("found"):
             self.tab.request_pixel_color(page, point.x(), point.y(), self._pixel_picked)
@@ -46,8 +48,11 @@ class EyedropperTool(BaseTool):
         self.tab.set_tool_name("write")
 
     def _pixel_picked(self, color: tuple[int, int, int]) -> None:
+        if self.tab.tool is not self:
+            return
         self.tab.settings.handwriting_color = "#%02x%02x%02x" % color
         self.tab.refresh_ink_style()
         self.tab.message(
             f"Picked colour #{color[0]:02x}{color[1]:02x}{color[2]:02x}"
         )
+        self.tab.set_tool_name("write")

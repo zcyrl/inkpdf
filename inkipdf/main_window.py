@@ -846,6 +846,9 @@ class MainWindow(QMainWindow):
         self.page_label.setText(f"{page} / {tab.page_count}")
         self.zoom_label.setText(f"{int(round(tab.view.zoom * 100))}%")
         self.mode_label.setText(f"{tab.view.mode}  ·  {tab.tool_name}")
+        action = self.tool_actions.get(tab.tool_name)
+        if action is not None and not action.isChecked():
+            action.setChecked(True)
         self._update_tool_shortcuts()
         self._update_tab_title(tab)
 
@@ -856,6 +859,11 @@ class MainWindow(QMainWindow):
         text_focus = isinstance(focus, (QLineEdit, QTextEdit)) if focus is not None else False
         for name, action in self.tool_actions.items():
             action.setEnabled(not typing and not text_focus)
+        # Select stays clickable as the emergency exit from a writing run,
+        # but its single-letter shortcut must be dead while text is being typed.
+        select_action = self.tool_actions["select"]
+        select_action.setEnabled(True)
+        select_action.setShortcut(QKeySequence() if (typing or text_focus) else QKeySequence("S"))
         self.timer_action.setEnabled(not typing and not text_focus)
 
     def _focus_changed(self, old: QWidget | None, new: QWidget | None) -> None:

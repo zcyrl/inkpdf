@@ -213,7 +213,7 @@ def _style_annot(
 def apply_annot(
     doc: pymupdf.Document,
     op: dict[str, Any],
-    annot_map: dict[str, list[pymupdf.Annot]],
+    annot_map: dict[str, list[int]],
 ) -> None:
     data = op["data"]
     page = doc[op["page"]]
@@ -247,10 +247,14 @@ def apply_annot(
         )
         annots.append(annot)
     elif subtype == "Ink":
-        strokes = [
-            [_point_unrotated(page, tuple(pt)) for pt in stroke]
-            for stroke in data.get("strokes", [])
-        ]
+        strokes = []
+        for stroke in data.get("strokes", []):
+            points = []
+            for pt in stroke:
+                point = _point_unrotated(page, tuple(pt))
+                points.append((point.x, point.y))
+            if points:
+                strokes.append(points)
         if strokes:
             annot = page.add_ink_annot(strokes)
             annot.set_border(width=float(data.get("width", 1.5)))
@@ -284,19 +288,19 @@ def apply_annot(
         return
     for annot in annots:
         _style_annot(annot, data)
-    annot_map[op["id"]] = annots
+    annot_map[op["id"]] = [annot.xref for annot in annots if annot and annot.xref]
 
 
 def apply_modify(
     doc: pymupdf.Document,
     op: dict[str, Any],
-    annot_map: dict[str, list[pymupdf.Annot]],
+    annot_map: dict[str, list[int]],
 ) -> None:
     target = str(op["data"].get("target", ""))
     page = doc[op["page"]]
-    for annot in annot_map.get(target, []):
+    for xref in annot_map.get(target, []):
         try:
-            page.delete_annot(annot)
+            page.delete_annot(page.load_annot(xref))
         except Exception:
             pass
     annot_map.pop(target, None)
@@ -309,13 +313,13 @@ def apply_modify(
 def apply_delete(
     doc: pymupdf.Document,
     op: dict[str, Any],
-    annot_map: dict[str, list[pymupdf.Annot]],
+    annot_map: dict[str, list[int]],
 ) -> None:
     target = str(op["data"].get("target", ""))
     page = doc[op["page"]]
-    for annot in annot_map.get(target, []):
+    for xref in annot_map.get(target, []):
         try:
-            page.delete_annot(annot)
+            page.delete_annot(page.load_annot(xref))
         except Exception:
             pass
     annot_map.pop(target, None)
@@ -351,7 +355,7 @@ def apply_form(doc: pymupdf.Document, op: dict[str, Any]) -> None:
 def apply_operation(
     doc: pymupdf.Document,
     op: dict[str, Any],
-    annot_map: dict[str, list[pymupdf.Annot]],
+    annot_map: dict[str, list[int]],
 ) -> None:
     kind = op.get("kind")
     if kind in {"write", "rewrite"}:

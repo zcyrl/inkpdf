@@ -26,6 +26,12 @@ class InkTool(BaseTool):
     def _color(self) -> tuple[int, int, int]:
         return (20, 20, 24)
 
+    def deactivate(self) -> None:
+        if self.page is not None and 0 <= self.page < len(self.view.pages):
+            self.view.pages[self.page].set_preview(strokes=[])
+        self.active = False
+        self.points = []
+
     def mouse_press(self, page: int | None, point: QPointF | None, event: Any) -> bool:
         if page is None or point is None or event.button() != Qt.MouseButton.LeftButton:
             return False

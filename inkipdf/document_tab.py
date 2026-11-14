@@ -417,6 +417,8 @@ class DocumentTab(QWidget):
 
     # -- page data -------------------------------------------------------
     def _page_changed(self, page: int) -> None:
+        if self.is_typing() and hasattr(self.tool, "_commit"):
+            self.tool._commit()
         self.sidebar.select_thumb(page)
         for index in (page - 1, page, page + 1):
             if 0 <= index < self.page_count:
@@ -745,8 +747,6 @@ class DocumentTab(QWidget):
         factory = mapping.get(name)
         if factory is None:
             return
-        if self.tool is not None and hasattr(self.tool, "deactivate"):
-            self.tool.deactivate()
         self.tool = factory(self.view, self)
         self.view.set_tool(self.tool)
         self.tool_name = name
@@ -995,6 +995,8 @@ class DocumentTab(QWidget):
     def save_document(self) -> None:
         if not self.opened_ok:
             return
+        if self.is_typing() and hasattr(self.tool, "_commit"):
+            self.tool._commit()
         self.save_session()
         self.worker.submit(
             "save", doc_id=self.doc_id, path=str(self.path),
@@ -1005,6 +1007,8 @@ class DocumentTab(QWidget):
     def save_copy(self) -> None:
         path, _ = QFileDialog.getSaveFileName(self, "Save a copy", str(self.path.with_stem(self.path.stem + "-copy")), "PDF (*.pdf)")
         if path:
+            if self.is_typing() and hasattr(self.tool, "_commit"):
+                self.tool._commit()
             self.save_session()
             self.worker.submit(
                 "save", doc_id=self.doc_id, path=path,
@@ -1126,6 +1130,8 @@ class DocumentTab(QWidget):
         self.begin_open(password)
 
     def shutdown(self) -> None:
+        if self.is_typing() and hasattr(self.tool, "_commit"):
+            self.tool._commit()
         self._thumb_timer.stop()
         self._autosave_timer.stop()
         if self.opened_ok:

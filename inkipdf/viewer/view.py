@@ -624,7 +624,12 @@ class PdfView(QGraphicsView):
         elif key == Qt.Key.Key_Minus and mods & Qt.KeyboardModifier.ControlModifier:
             self.zoom_out()
         elif key == Qt.Key.Key_Escape:
-            self.clear_selection()
+            if self.tool is not None and getattr(self.tool, "name", "select") not in {
+                "select", "edit", "write"
+            }:
+                self.tool.tab.set_tool_name("select")
+            else:
+                self.clear_selection()
         elif vim and key == Qt.Key.Key_G:
             if self._g_pending:
                 self._g_pending = False

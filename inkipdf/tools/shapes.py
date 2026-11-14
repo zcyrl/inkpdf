@@ -28,6 +28,13 @@ class ShapeTool(BaseTool):
     def _color(self) -> tuple[int, int, int]:
         return (220, 50, 50)
 
+    def deactivate(self) -> None:
+        if self.page is not None and 0 <= self.page < len(self.view.pages):
+            self.view.pages[self.page].set_preview(shapes=[])
+        self.page = None
+        self.start = None
+        self.end = None
+
     def _preview(self) -> None:
         if self.page is None or self.start is None or self.end is None:
             return
