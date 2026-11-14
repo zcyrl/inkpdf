@@ -83,9 +83,10 @@ dark notes page with an embedded subset font, and a rotated page).
   click empty space to pick a pixel colour.
 - Ink toolbar popover: bundled Caveat, Patrick Hand, Kalam and Homemade Apple fonts,
   blue/black/pencil/red presets, custom colour, size and optional realism jitter.
-- Annotations: highlight, underline, strikeout, squiggly, sticky notes, freehand ink,
-  lines/arrows, rectangles and ellipses. `Alt+drag` moves an annotation; the Notes
-  sidebar can delete or recolour one. Ctrl+Z / Ctrl+Shift+Z undo and redo every edit.
+- Annotations: highlight, underline, strikeout, squiggly, sticky notes, free text,
+  freehand ink, lines/arrows, rectangles, ellipses and an approved stamp. `Alt+drag`
+  moves an annotation; the Notes sidebar can delete or recolour one. Ctrl+Z /
+  Ctrl+Shift+Z undo and redo every edit.
 
 ## Study tools
 

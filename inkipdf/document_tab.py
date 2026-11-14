@@ -731,6 +731,8 @@ class DocumentTab(QWidget):
             "edit": edit_text.EditTextTool,
             "eyedropper": eyedropper.EyedropperTool,
             "snapshot": snapshot.SnapshotTool,
+            "freetext": note.FreeTextTool,
+            "stamp": note.StampTool,
         }
         factory = mapping.get(name)
         if factory is None:
