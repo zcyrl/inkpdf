@@ -1,68 +1,144 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
   <defs>
-    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#17171d"/>
-      <stop offset="1" stop-color="#070709"/>
+    <!-- MacTahoe squircle background: rich sapphire-midnight -->
+    <linearGradient id="bgTile" x1="0.15" y1="0" x2="0.85" y2="1">
+      <stop offset="0%" stop-color="#253663"/>
+      <stop offset="52%" stop-color="#162140"/>
+      <stop offset="100%" stop-color="#0b1124"/>
     </linearGradient>
-    <linearGradient id="orange" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#ffb15a"/>
-      <stop offset="0.42" stop-color="#ff8a1f"/>
-      <stop offset="1" stop-color="#e36500"/>
-    </linearGradient>
-    <linearGradient id="metal" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#ffd8a8"/>
-      <stop offset="0.5" stop-color="#ff9a2e"/>
-      <stop offset="1" stop-color="#cf5b00"/>
-    </linearGradient>
-    <radialGradient id="glow" cx="50%" cy="42%" r="65%">
-      <stop offset="0" stop-color="#ff8a1f" stop-opacity="0.20"/>
-      <stop offset="0.7" stop-color="#ff8a1f" stop-opacity="0.04"/>
-      <stop offset="1" stop-color="#ff8a1f" stop-opacity="0"/>
+    <radialGradient id="bgGlow" cx="26%" cy="20%" r="74%">
+      <stop offset="0%" stop-color="#60a5fa" stop-opacity="0.32"/>
+      <stop offset="55%" stop-color="#2563eb" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#0b1124" stop-opacity="0"/>
     </radialGradient>
-    <filter id="soft" x="-30%" y="-30%" width="160%" height="160%">
-      <feGaussianBlur stdDeviation="4"/>
-    </filter>
+    <linearGradient id="rimStroke" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.32"/>
+      <stop offset="45%" stop-color="#ffffff" stop-opacity="0.07"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.30"/>
+    </linearGradient>
+
+    <!-- Warm ivory paper sheet & folded dog-ear -->
+    <linearGradient id="paperGrad" x1="0" y1="0" x2="0.2" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#ede7dc"/>
+    </linearGradient>
+    <linearGradient id="foldGrad" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0%" stop-color="#cfc6b4"/>
+      <stop offset="100%" stop-color="#faf8f3"/>
+    </linearGradient>
+    <linearGradient id="pdfBand" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#fb7185"/>
+      <stop offset="45%" stop-color="#f43f5e"/>
+      <stop offset="100%" stop-color="#e11d48"/>
+    </linearGradient>
+
+    <!-- Handwritten ink stroke -->
+    <linearGradient id="inkWave" x1="0" y1="0.5" x2="1" y2="0.2">
+      <stop offset="0%" stop-color="#1d4ed8"/>
+      <stop offset="60%" stop-color="#2563eb"/>
+      <stop offset="100%" stop-color="#38bdf8"/>
+    </linearGradient>
+
+    <!-- Brushed titanium & coral-ring fountain pen barrel -->
+    <linearGradient id="barrelGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#94a3b8"/>
+      <stop offset="35%" stop-color="#475569"/>
+      <stop offset="78%" stop-color="#1e293b"/>
+      <stop offset="100%" stop-color="#0f172a"/>
+    </linearGradient>
+    <linearGradient id="goldLeft" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#fef08a"/>
+      <stop offset="55%" stop-color="#fbbf24"/>
+      <stop offset="100%" stop-color="#f59e0b"/>
+    </linearGradient>
+    <linearGradient id="goldRight" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f59e0b"/>
+      <stop offset="100%" stop-color="#b45309"/>
+    </linearGradient>
+    <linearGradient id="collarSilver" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#f8fafc"/>
+      <stop offset="50%" stop-color="#cbd5e1"/>
+      <stop offset="100%" stop-color="#64748b"/>
+    </linearGradient>
+
+    <clipPath id="tileClip">
+      <rect x="34" y="34" width="444" height="444" rx="98"/>
+    </clipPath>
   </defs>
 
-  <!-- app tile -->
-  <rect x="8" y="8" width="496" height="496" rx="112" fill="url(#tile)"/>
-  <rect x="9.5" y="9.5" width="493" height="493" rx="110.5" fill="none"
-        stroke="#2b2b34" stroke-width="3"/>
-  <rect x="8" y="8" width="496" height="496" rx="112" fill="url(#glow)"/>
+  <!-- Subtle outer dock shadow -->
+  <rect x="34" y="37" width="444" height="444" rx="98" fill="#000000" opacity="0.16"/>
 
-  <!-- fountain pen, diagonal -->
-  <g transform="rotate(45 256 256)">
-    <!-- soft shadow -->
-    <g filter="url(#soft)" opacity="0.55">
-      <path d="M226 108h60v232l-30 98-30-98z" fill="#000000"/>
+  <!-- Squircle Base -->
+  <rect x="34" y="34" width="444" height="444" rx="98" fill="url(#bgTile)"/>
+  <rect x="34" y="34" width="444" height="444" rx="98" fill="url(#bgGlow)"/>
+
+  <!-- Clipped interior composition -->
+  <g clip-path="url(#tileClip)">
+    <!-- Paper shadow -->
+    <path d="M112 110c0-13.255 10.745-24 24-24h142l68 68v238c0 13.255-10.745 24-24 24H136c-13.255 0-24-10.745-24-24V110z"
+          fill="#050814" opacity="0.48" transform="translate(8, 12)"/>
+
+    <!-- Document sheet -->
+    <path d="M112 110c0-13.255 10.745-24 24-24h142l68 68v238c0 13.255-10.745 24-24 24H136c-13.255 0-24-10.745-24-24V110z"
+          fill="url(#paperGrad)"/>
+
+    <!-- Folded corner -->
+    <path d="M278 86v44c0 13.255 10.745 24 24 24h44l-68-68z" fill="url(#foldGrad)"/>
+    <path d="M278 154h68v7l-68-7z" fill="#000000" opacity="0.09"/>
+
+    <!-- PDF coral accent ribbon -->
+    <rect x="140" y="118" width="94" height="22" rx="11" fill="url(#pdfBand)"/>
+
+    <!-- Crisp ruled document lines -->
+    <rect x="140" y="176" width="174" height="8" rx="4" fill="#cbd5e1"/>
+    <rect x="140" y="222" width="152" height="8" rx="4" fill="#cbd5e1"/>
+    <rect x="140" y="274" width="174" height="8" rx="4" fill="#cbd5e1"/>
+    <rect x="140" y="324" width="174" height="8" rx="4" fill="#cbd5e1"/>
+    <rect x="140" y="366" width="112" height="8" rx="4" fill="#e2e8f0"/>
+
+    <!-- Natural calligraphic handwriting flourish ending at nib tip -->
+    <path d="M144 316
+             c 10-32 24-34 26-4
+             c 2 22 14 20 22-8
+             c 6-20 14-18 18 0
+             c 4 16 14 14 24-6
+             c 8-16 18-10 24 4
+             c 6 12 16 8 24-2"
+          fill="none" stroke="url(#inkWave)" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- Aligned pen drop shadow -->
+    <g transform="translate(8, 12) rotate(38 338 222)" opacity="0.34">
+      <rect x="310" y="36" width="56" height="168" rx="22" fill="#040711"/>
+      <path d="M312 204h52c0 38-8 66-22 96l-4 12-4-12c-14-30-22-58-22-96z" fill="#040711"/>
     </g>
 
-    <!-- pen barrel -->
-    <rect x="220" y="94" width="72" height="242" rx="36" fill="url(#orange)"/>
-    <!-- barrel highlight -->
-    <rect x="233" y="108" width="10" height="198" rx="5" fill="#ffd6a3" opacity="0.42"/>
-    <!-- cap band -->
-    <rect x="220" y="306" width="72" height="20" fill="#141419"/>
-    <rect x="220" y="306" width="72" height="3" fill="#ffbd76" opacity="0.65"/>
-
-    <!-- nib -->
-    <path d="M220 326h72c0 44-10 76-28 116l-8 16-8-16c-18-40-28-72-28-116z"
-          fill="url(#metal)"/>
-    <!-- nib shoulders -->
-    <path d="M220 326h72v9h-72z" fill="#17171d"/>
-    <path d="M256 326v132" stroke="#17171d" stroke-width="7" stroke-linecap="round"/>
-    <circle cx="256" cy="371" r="12" fill="#17171d"/>
-    <circle cx="256" cy="371" r="5.5" fill="#2c2c35"/>
-    <!-- nib tip highlight -->
-    <path d="M250 430l6 28 6-28c-4 4-8 4-12 0z" fill="#ffd9a8" opacity="0.85"/>
-
-    <!-- clip -->
-    <rect x="286" y="118" width="12" height="116" rx="6" fill="#1a1a21"/>
-    <rect x="286" y="118" width="12" height="12" rx="6" fill="#ffb15a"/>
+    <!-- Precision Fountain Pen angled cleanly onto the handwritten line -->
+    <g transform="rotate(38 338 222)">
+      <!-- Brushed slate-titanium barrel -->
+      <rect x="310" y="36" width="56" height="164" rx="22" fill="url(#barrelGrad)"/>
+      <!-- Barrel crisp highlight -->
+      <rect x="319" y="50" width="9" height="136" rx="4.5" fill="#e2e8f0" opacity="0.34"/>
+      <!-- Subtle coral accent ring near cap -->
+      <rect x="310" y="176" width="56" height="7" fill="#f43f5e"/>
+      <!-- Silver grip collar -->
+      <rect x="308" y="196" width="60" height="16" rx="4" fill="url(#collarSilver)"/>
+      <!-- Two-tone gold nib: left sunlit facet + right shaded facet -->
+      <path d="M314 212h24v104l-2-6c-14-30-22-58-22-98z" fill="url(#goldLeft)"/>
+      <path d="M338 212h24c0 40-8 68-22 98l-2 6V212z" fill="url(#goldRight)"/>
+      <!-- Nib base band & ink slit -->
+      <rect x="314" y="212" width="48" height="7" fill="#0f172a" opacity="0.88"/>
+      <path d="M338 254v58" stroke="#0f172a" stroke-width="4.5" stroke-linecap="round"/>
+      <!-- Breather hole -->
+      <circle cx="338" cy="252" r="8.5" fill="#0f172a"/>
+      <circle cx="338" cy="252" r="4" fill="#38bdf8"/>
+      <!-- Ink droplet at tip -->
+      <circle cx="338" cy="316" r="5" fill="#38bdf8"/>
+    </g>
   </g>
 
-  <!-- small ink dot accents -->
-  <circle cx="404" cy="116" r="7" fill="#ff8a1f" opacity="0.55"/>
-  <circle cx="420" cy="140" r="3.5" fill="#ff8a1f" opacity="0.35"/>
+  <!-- Crisp inner specular border -->
+  <rect x="35" y="35" width="442" height="442" rx="97" fill="none"
+        stroke="url(#rimStroke)" stroke-width="2"/>
 </svg>

@@ -27,19 +27,27 @@ def _toml_value(value: Any) -> str:
     if isinstance(value, (int, float)):
         return repr(value)
     if isinstance(value, str):
-        escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+        escaped = (
+            value.replace("\\", "\\\\")
+            .replace('"', '\\"')
+            .replace("\b", "\\b")
+            .replace("\t", "\\t")
+            .replace("\n", "\\n")
+            .replace("\f", "\\f")
+            .replace("\r", "\\r")
+        )
         return f'"{escaped}"'
     if isinstance(value, (list, tuple)):
         return "[" + ", ".join(_toml_value(item) for item in value) + "]"
     if isinstance(value, dict):
-        inner = ", ".join(f'"{key}" = {_toml_value(val)}' for key, val in value.items())
+        inner = ", ".join(f'{_toml_value(str(key))} = {_toml_value(val)}' for key, val in value.items())
         return "{ " + inner + " }"
     return _toml_value(str(value))
 
 
 @dataclass
 class Settings:
-    theme: str = "dark"
+    theme: str = "light-mocha"
     invert_colors: bool = False
     sepia: bool = False
     vim_keys: bool = False
@@ -50,9 +58,20 @@ class Settings:
     positions: dict[str, dict[str, Any]] = field(default_factory=dict)
     handwriting_font: str = ""
     handwriting_color: str = "#1a3fb5"
-    handwriting_size: float = 0.0
+    handwriting_size: float = 14.0
     handwriting_realism: bool = False
-    handwriting_persist_size: bool = False
+    handwriting_persist_size: bool = True
+    handwriting_bold: bool = False
+    handwriting_italic: bool = False
+    handwriting_underline: bool = False
+    handwriting_strikeout: bool = False
+    handwriting_highlight: str = ""
+    handwriting_align: str = "left"
+    handwriting_line_spacing: float = 1.0
+    pen_color: str = "#141418"
+    pen_width: float = 2.0
+    highlight_color: str = "#ffe028"
+    stamp_kind: int = 0
     default_zoom: str = "fit-width"
     cache_mb: int = 512
     timer_minutes: int = 105
@@ -61,6 +80,7 @@ class Settings:
     reading_ruler: bool = False
     dehyphenate_copy: bool = False
     recent_limit: int = 15
+    insert_page_defaults: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
     def path(cls) -> Path:
@@ -79,9 +99,13 @@ class Settings:
         known = {f.name for f in fields(cls)}
         filtered = {k: v for k, v in data.items() if k in known}
         try:
-            return cls(**filtered)
+            inst = cls(**filtered)
         except TypeError:
-            return cls()
+            inst = cls()
+        if inst.handwriting_size <= 0:
+            inst.handwriting_size = 14.0
+            inst.handwriting_persist_size = True
+        return inst
 
     def save(self, path: Path | None = None) -> None:
         target = path or self.path()

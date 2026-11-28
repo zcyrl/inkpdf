@@ -78,12 +78,22 @@ dark notes page with an embedded subset font, and a rotated page).
   jump list in the sidebar.
 - Search with case/whole-word toggles, result list and all-matches highlighting.
 - Text selection with word/line/paragraph multi-click, Shift+click extension and copy.
+- Page editing: delete pages or insert blank notebook pages for fresh practice paper —
+  right-click a thumbnail (Ctrl/Shift-click selects several) or use the Page menu.
+  Undo restores deleted content; saved PDFs contain the new page structure.
 - Internal links, external URLs, file links, back/forward page history, remembered page
   and zoom per file, tabs, recent files and drag-and-drop.
-- Dark UI, inverted/sepia page modes, presentation (F5), fullscreen (F11), reading ruler.
+- Office-suite layout: ☰ app menu (all Ctrl shortcuts unchanged), header bar with the
+  centred document title, an icon tool row with a wrapping layout (no collapse chevron),
+  and page/zoom controls in the status bar. All icons are vector glyphs drawn from the
+  active theme's palette at 4× and downsampled for crisp edges (`inkipdf/icons.py`).
+- Six UI themes — Light Mocha, Light, Dark Mocha, Dark, Nord, Sepia Paper — switched live
+  from the header theme button, the View menu or Settings; Light Mocha is the default.
+- Inverted/sepia page modes, presentation (F5), fullscreen (F11), reading ruler.
 - Page forms (text, checkbox, radio, dropdown), OCR for scanned pages, printing,
-  PNG export, flattened-PDF export, “answers only” export, and a snapshot-region tool
-  that puts a dragged page region on the clipboard.
+  PNG export, flattened-PDF export, “answers only” export (typed writing, ink,
+  shapes and notes), and a snapshot-region tool that puts a dragged page region
+  on the clipboard.
 
 ## Writing and editing
 
@@ -103,6 +113,29 @@ dark notes page with an embedded subset font, and a rotated page).
   freehand ink, lines/arrows, rectangles, ellipses and an approved stamp. `Alt+drag`
   moves an annotation; the Notes sidebar can delete or recolour one. Ctrl+Z /
   Ctrl+Shift+Z undo and redo every edit.
+- **G**: Eraser. Click or drag over anything added in the session — typed answers,
+  ink strokes, shapes, highlights, notes — to remove it. Only session content is
+  erased; the original PDF is untouched and every removal is undoable.
+
+## Page editing
+
+- **Cut pages:** right-click a thumbnail in the Pages panel and choose
+  **Delete page…**; Ctrl/Shift-click selects several thumbnails first. The Page menu
+  deletes the current page. Deletion asks for confirmation, always leaves at least one
+  page, and Ctrl+Z restores the page, its writing and its annotations.
+- **Insert blank pages:** right-click a thumbnail and choose insert before/after, or use
+  **Page → Insert blank page…** (`Ctrl+Shift+N`). Choose the position, number of pages,
+  page size (match the current page, A4, US Letter or custom millimetres), orientation,
+  paper style — blank, lined, squared, dotted, graph or music staff — spacing, margin,
+  line colour and an optional title/name/date header. The dialog has a live preview and
+  remembers the last options used.
+- The new pages are ordinary PDF pages: they scroll, print, export, accept handwriting,
+  annotations and form edits. Lined pages snap handwriting to their rules; the dense
+  squared/dotted/graph/staff patterns stay free-form, and answer-block scanning ignores
+  generated stationery pages.
+- Page structure edits are operations like every other edit: undo/redo, save, reopen and
+  crash recovery all rebuild the same pages. Saved bookmarks shift with the pages and
+  are restored when the edit is undone.
 
 ## Study tools
 
@@ -116,9 +149,10 @@ dark notes page with an embedded subset font, and a rotated page).
 
 | Key | Action |
 | --- | --- |
-| W / S / H / U / X / N / D / E / I | write, select, highlight, underline, strikeout, note, draw, edit text, eyedropper |
+| W / S / H / U / X / N / D / E / I / G | write, select, highlight, underline, strikeout, note, draw, edit text, eyedropper, eraser |
 | T | exam timer |
 | Ctrl+F / Ctrl+G | find / go to page |
+| Ctrl+Shift+N | insert blank page |
 | Ctrl+S / Ctrl+E | save / export a flattened copy |
 | Ctrl+P | print |
 | Ctrl+Z / Ctrl+Shift+Z | undo / redo |
@@ -135,8 +169,8 @@ dark notes page with an embedded subset font, and a rotated page).
 
 The original PDF is never edited in place by an operation. On first open a pristine copy
 is kept under `~/.cache/inkpdf/<sha256>/base.pdf`. Edits (write runs, text replacements,
-annotations and form values) are stored as an operation list next to the PDF as
-`<name>.inkpdf.json`. Reopening restores the operations on top of the pristine base so
+annotations, form values and page inserts/deletes) are stored as an operation list next
+to the PDF as `<name>.inkpdf.json`. Reopening restores the operations on top of the pristine base so
 they stay editable. Ctrl+S writes the sidecar and a baked PDF (a one-time `.bak` is made);
 a recovery file is autosaved every 30 s and offered after a crash. If the sidecar or base
 cache is missing, the baked PDF opens as ordinary page content.
@@ -148,6 +182,9 @@ Settings live in `~/.config/inkpdf/settings.toml`.
 - `inkipdf/pdf_thread.py` — the single QThread that owns every `pymupdf.Document`.
   The GUI sends jobs and receives QImages, words, links, search hits and operation
   results through signals. Render generations and tokens discard stale work.
+- `inkipdf/page_dialog.py` — insert-blank-pages dialog with a live QPainter grid preview.
+- `inkipdf/pdf_ops.py` — operation application, including page insert/delete and the
+  notebook-grid painter (batched vector paths for speed).
 - `inkipdf/viewer/` — QGraphicsView viewer, page items, word selection, search models,
   LRU image cache.
 - `inkipdf/analysis/` — answer-line detection, text-style extraction, background/font
@@ -159,6 +196,10 @@ Settings live in `~/.config/inkpdf/settings.toml`.
 
 ## Known limitations
 
+- Page editing covers delete and blank-page insert; rotating, cropping, reordering,
+  extracting and merging pages are not implemented yet.
+- Bookmark renumbering around page edits is best-effort if bookmarks are changed
+  between a page edit and its undo.
 - Text editing is per line; there is no paragraph reflow in this version.
 - The split view opens the mark scheme in a second, tiled window rather than an internal
   pane.

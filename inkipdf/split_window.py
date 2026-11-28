@@ -56,7 +56,10 @@ class SideWindow(QMainWindow):
     def _update_title(self) -> None:
         tab = self.tab
         self.setWindowTitle(f"Mark scheme — {tab.path.name}")
-        self.page_label.setText(f"{tab.view.current_page + 1} / {tab.page_count}")
+        if tab.page_count:
+            self.page_label.setText(f"{tab.view.current_page + 1} / {tab.page_count}")
+        else:
+            self.page_label.setText("– / –")
 
     def _password(self, tab: DocumentTab) -> None:
         password, ok = QInputDialog.getText(

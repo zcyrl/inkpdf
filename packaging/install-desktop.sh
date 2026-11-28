@@ -34,6 +34,17 @@ fi
 
 install -d "$ICON_ROOT/scalable/apps"
 install -m 644 "$ICON_SVG" "$ICON_ROOT/scalable/apps/inkpdf.svg"
+
+# Also register the scalable SVG in user-installed macOS-style dock themes (used by iNiR)
+USER_ICONS_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/icons"
+for theme_dir in "$USER_ICONS_DIR"/MacTahoe "$USER_ICONS_DIR"/WhiteSur "$USER_ICONS_DIR"/hicolor; do
+    [[ -d "$theme_dir/apps/scalable" ]] || continue
+    install -m 644 "$ICON_SVG" "$theme_dir/apps/scalable/inkpdf.svg"
+    if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+        gtk-update-icon-cache -f -t "$theme_dir" >/dev/null 2>&1 || true
+    fi
+done
+
 install -d "$APPS_DIR" "$BIN_DIR"
 ln -sfn "$APP_BIN" "$BIN_DIR/inkpdf"
 

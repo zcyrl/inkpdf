@@ -47,6 +47,7 @@ class SessionData:
     bookmarks: list[dict[str, Any]] = field(default_factory=list)
     marks: dict[str, Any] = field(default_factory=dict)
     source_sha256: str = ""
+    saved_at: float = 0.0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -65,6 +66,7 @@ class SessionData:
             bookmarks=list(raw.get("bookmarks", [])),
             marks=dict(raw.get("marks", {})),
             source_sha256=str(raw.get("source_sha256", "")),
+            saved_at=float(raw.get("saved_at", 0.0) or 0.0),
         )
 
 

@@ -121,3 +121,55 @@ def test_apply_highlight_and_delete_annot() -> None:
         assert len(list(page.annots() or [])) == 0
     finally:
         doc.close()
+
+
+def test_apply_write_and_edit_wrap_dangling_ctm_contents() -> None:
+    """Pages ending with an unclosed CTM (0.24 0 0 -0.24 cm) must not shrink written text."""
+    doc = pymupdf.open()
+    try:
+        page = doc.new_page(width=595.0, height=842.0)
+        page.insert_text((72.0, 72.0), "Question header", fontsize=12.0)
+        # Inject an unclosed scaled/flipped CTM at the end of the page content stream,
+        # matching real past papers (e.g., 9990 Classified - Question Paper.pdf).
+        xref = page.get_contents()[0]
+        orig_stream = doc.xref_stream(xref)
+        doc.update_stream(xref, orig_stream + b"\n0.24 0 0 -0.24 0 842 cm\n")
+        assert not page.is_wrapped
+
+        op = write_op(
+            page=0,
+            lines=[{"text": "Matched pairs design answer", "x": 54.0, "y": 489.0, "size": 14.0}],
+            fontfile=str(KALAM_FONT_PATH),
+            fontname="Kalam",
+            color=(26, 63, 181),
+            opacity=1.0,
+            rotation=0,
+            realism=False,
+            seed=1,
+        )
+        pdf_ops.apply_write(doc, op.to_dict())
+        assert page.is_wrapped
+
+        lines = extract_text_lines(page)
+        matched = [ln for ln in lines if "Matched pairs design answer" in ln.text]
+        assert len(matched) == 1
+        span = matched[0].spans[0]
+        assert span.size == pytest.approx(14.0, abs=0.5)
+        assert span.origin[0] == pytest.approx(54.0, abs=1.5)
+        assert span.origin[1] == pytest.approx(489.0, abs=1.5)
+
+        # Also verify empty lines (used when deleting a written block via rewrite)
+        empty_op = write_op(
+            page=0,
+            lines=[],
+            fontfile=str(KALAM_FONT_PATH),
+            fontname="Kalam",
+            color=(26, 63, 181),
+            opacity=1.0,
+            rotation=0,
+            realism=False,
+            seed=1,
+        )
+        pdf_ops.apply_write(doc, empty_op.to_dict())
+    finally:
+        doc.close()

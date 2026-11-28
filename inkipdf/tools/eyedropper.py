@@ -40,6 +40,13 @@ class EyedropperTool(BaseTool):
         settings.handwriting_color = "#%02x%02x%02x" % color
         settings.handwriting_size = float(style.get("size", 0.0) or 0.0)
         settings.handwriting_persist_size = True
+        settings.save()
+        if hasattr(self.tab.main, "sync_writing_controls"):
+            self.tab.main.sync_writing_controls(
+                fontfile=settings.handwriting_font,
+                size=settings.handwriting_size,
+                color_hex=settings.handwriting_color,
+            )
         self.tab.refresh_ink_style()
         name = font.get("display_name") or style.get("font") or "font"
         self.tab.message(
@@ -51,6 +58,9 @@ class EyedropperTool(BaseTool):
         if self.tab.tool is not self:
             return
         self.tab.settings.handwriting_color = "#%02x%02x%02x" % color
+        self.tab.settings.save()
+        if hasattr(self.tab.main, "sync_writing_controls"):
+            self.tab.main.sync_writing_controls(color_hex=self.tab.settings.handwriting_color)
         self.tab.refresh_ink_style()
         self.tab.message(
             f"Picked colour #{color[0]:02x}{color[1]:02x}{color[2]:02x}"

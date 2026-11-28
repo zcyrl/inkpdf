@@ -6,6 +6,7 @@ from PyQt6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox,
                              QFormLayout, QSpinBox, QVBoxLayout, QWidget)
 
 from .settings import Settings
+from .ui_theme import THEMES
 
 
 class SettingsDialog(QDialog):
@@ -16,6 +17,13 @@ class SettingsDialog(QDialog):
         self.setMinimumWidth(440)
         layout = QVBoxLayout(self)
         form = QFormLayout()
+
+        self.theme = QComboBox()
+        for theme in THEMES.values():
+            self.theme.addItem(theme.name, theme.id)
+        current = self.theme.findData(settings.theme)
+        self.theme.setCurrentIndex(max(0, current))
+        form.addRow("Theme", self.theme)
 
         self.page_mode = QComboBox()
         self.page_mode.addItems(["continuous", "single", "two", "book"])
@@ -77,6 +85,7 @@ class SettingsDialog(QDialog):
 
     def apply(self) -> None:
         s = self.settings
+        s.theme = str(self.theme.currentData() or s.theme)
         s.page_mode = self.page_mode.currentText()
         s.default_zoom = self.default_zoom.currentText()
         s.vim_keys = self.vim.isChecked()

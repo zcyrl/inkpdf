@@ -10,3 +10,4 @@ tests/samples/
 *.inkpdf.json
 *.pdf.bak
 *.inkpdf-tmp
+.playwright-mcp/

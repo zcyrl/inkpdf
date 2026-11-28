@@ -44,7 +44,7 @@ class SnapshotTool(BaseTool):
         self.end = point
         box = QRectF(self.start, self.end).normalized()
         self.view.pages[self.page].set_preview(
-            shapes=[{"kind": "rect", "rect": [box.x(), box.y(), box.right(), box.bottom()],
+            shapes=[{"kind": "snapshot", "rect": [box.x(), box.y(), box.right(), box.bottom()],
                      "color": (70, 150, 255), "opacity": 0.22}]
         )
         return True

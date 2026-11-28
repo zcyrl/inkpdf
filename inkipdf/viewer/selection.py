@@ -60,6 +60,42 @@ def word_index_at(words: list[WordBox], x: float, y: float, pad: float = 1.5) ->
     return None
 
 
+def nearest_word_index(
+    words: list[WordBox],
+    x: float,
+    y: float,
+    max_dist: float = 32.0,
+) -> int | None:
+    """Find the word under (x, y), or the nearest word on the same line/within max_dist.
+
+    Makes drag-selection across spaces between words and slightly outside line
+    margins smooth instead of stuttering whenever the cursor touches whitespace.
+    """
+    direct = word_index_at(words, x, y, pad=2.0)
+    if direct is not None:
+        return direct
+    if not words:
+        return None
+    best_idx: int | None = None
+    best_key: tuple[int, float, float] | None = None
+    max_sq = max_dist * max_dist
+    for index, word in enumerate(words):
+        dx = 0.0 if word.x0 <= x <= word.x1 else min(abs(x - word.x0), abs(x - word.x1))
+        dy = 0.0 if word.y0 <= y <= word.y1 else min(abs(y - word.y0), abs(y - word.y1))
+        dist_sq = dx * dx + dy * dy
+        # Prefer words whose vertical band contains y (even across wider horizontal gaps).
+        same_band = 0 if (word.y0 - 3.0 <= y <= word.y1 + 3.0) else 1
+        if same_band == 1 and dist_sq > max_sq:
+            continue
+        if same_band == 0 and dx > max_dist * 3.0:
+            continue
+        key = (same_band, dy * dy, dx * dx)
+        if best_key is None or key < best_key:
+            best_key = key
+            best_idx = index
+    return best_idx
+
+
 def word_indices(words: list[WordBox], index: int) -> list[int]:
     if not words or index < 0 or index >= len(words):
         return []

@@ -33,9 +33,10 @@ class InkMenu(QMenu):
         self.preview.setMinimumHeight(54)
         layout.addWidget(self.preview)
 
-        layout.addWidget(QLabel("Handwriting font", panel))
+        layout.addWidget(QLabel("Writing font", panel))
         self.font_list = QListWidget(panel)
-        self.font_list.setMaximumHeight(118)
+        self.font_list.setMinimumHeight(200)
+        self.font_list.setMaximumHeight(240)
         self._fonts = fonts_ui.discover_handwriting_fonts()
         self._registered = [fonts_ui.register_font(path) for _family, path in self._fonts]
         selected = 0
@@ -55,8 +56,13 @@ class InkMenu(QMenu):
 
         layout.addWidget(QLabel("Ink", panel))
         colors = QHBoxLayout()
-        for name, color in (("Blue", "#1a3fb5"), ("Black", "#111114"),
-                            ("Pencil", "#55565c"), ("Red", "#c81e1e")):
+        for name, color in (
+            ("Blue", "#1a3fb5"),
+            ("Black", "#111114"),
+            ("Pencil", "#55565c"),
+            ("Red", "#c81e1e"),
+            ("Green", "#15803d"),
+        ):
             button = QPushButton(name, panel)
             button.setFixedHeight(26)
             button.setStyleSheet(
@@ -70,13 +76,13 @@ class InkMenu(QMenu):
         layout.addLayout(colors)
 
         size_row = QHBoxLayout()
-        size_row.addWidget(QLabel("Size", panel))
+        size_row.addWidget(QLabel("Size (pt)", panel))
         self.size_box = QDoubleSpinBox(panel)
         self.size_box.setRange(6.0, 72.0)
         self.size_box.setDecimals(1)
         self.size_box.setSingleStep(1.0)
         self.size_box.setValue(float(settings.handwriting_size) if settings.handwriting_size > 0 else 14.0)
-        self.size_box.valueChanged.connect(self.size_changed)
+        self.size_box.valueChanged.connect(self._on_size_spin)
         size_row.addWidget(self.size_box)
         self.persist_size = QCheckBox("Keep size", panel)
         self.persist_size.setChecked(settings.handwriting_persist_size)
@@ -93,6 +99,37 @@ class InkMenu(QMenu):
         action.setDefaultWidget(panel)
         self.addAction(action)
         self._apply_preview(self._registered[selected] if self._registered else "Caveat")
+
+    def _on_size_spin(self, value: float) -> None:
+        self.settings.handwriting_persist_size = True
+        self.persist_size.blockSignals(True)
+        self.persist_size.setChecked(True)
+        self.persist_size.blockSignals(False)
+        self.size_changed.emit(float(value))
+
+    def sync_controls(
+        self,
+        fontfile: str | None = None,
+        size: float | None = None,
+        color_hex: str | None = None,
+    ) -> None:
+        target_font = fontfile if fontfile is not None else str(self.settings.handwriting_font)
+        if target_font:
+            for idx, (_family, path) in enumerate(self._fonts):
+                if Path(target_font) == Path(path):
+                    self.font_list.blockSignals(True)
+                    self.font_list.setCurrentRow(idx)
+                    self.font_list.blockSignals(False)
+                    self._apply_preview(self._registered[idx])
+                    break
+        if size is not None and size > 0:
+            self.size_box.blockSignals(True)
+            self.size_box.setValue(float(size))
+            self.size_box.blockSignals(False)
+        if color_hex is not None:
+            row = max(0, self.font_list.currentRow())
+            fam = self._registered[row] if 0 <= row < len(self._registered) else "Caveat"
+            self._apply_preview(fam)
 
     def _apply_preview(self, family: str) -> None:
         color = QColor(self.settings.handwriting_color).name()

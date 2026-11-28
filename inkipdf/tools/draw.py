@@ -5,9 +5,26 @@ from __future__ import annotations
 from typing import Any
 
 from PyQt6.QtCore import QPointF, Qt
+from PyQt6.QtGui import QColor
 
 from ..session.ops import annot_op
 from .base import BaseTool
+
+
+def _smooth_stroke(points: list[list[float]]) -> list[list[float]]:
+    """One lightweight Chaikin corner-cutting pass for natural-looking ink strokes."""
+    if len(points) < 3:
+        return points
+    out: list[list[float]] = [points[0]]
+    for i in range(len(points) - 1):
+        x0, y0 = points[i]
+        x1, y1 = points[i + 1]
+        if i > 0:
+            out.append([0.75 * x0 + 0.25 * x1, 0.75 * y0 + 0.25 * y1])
+        if i < len(points) - 2:
+            out.append([0.25 * x0 + 0.75 * x1, 0.25 * y0 + 0.75 * y1])
+    out.append(points[-1])
+    return out
 
 
 class InkTool(BaseTool):
@@ -24,7 +41,13 @@ class InkTool(BaseTool):
         self.tab.message("Draw: drag with the mouse, Esc to stop")
 
     def _color(self) -> tuple[int, int, int]:
-        return (20, 20, 24)
+        qc = QColor(getattr(self.tab.settings, "pen_color", "#141418"))
+        if not qc.isValid():
+            return (20, 20, 24)
+        return (qc.red(), qc.green(), qc.blue())
+
+    def _width(self) -> float:
+        return max(0.5, min(16.0, float(getattr(self.tab.settings, "pen_width", 2.0) or 2.0)))
 
     def deactivate(self) -> None:
         if self.page is not None and 0 <= self.page < len(self.view.pages):
@@ -39,7 +62,7 @@ class InkTool(BaseTool):
         self.points = [[point.x(), point.y()]]
         self.active = True
         item = self.view.pages[page]
-        item.set_preview(strokes=[{"points": self.points, "color": self._color(), "width": 1.6}])
+        item.set_preview(strokes=[{"points": self.points, "color": self._color(), "width": self._width()}])
         self.view.setFocus()
         return True
 
@@ -53,7 +76,7 @@ class InkTool(BaseTool):
             return True
         self.points.append([point.x(), point.y()])
         self.view.pages[self.page].set_preview(
-            strokes=[{"points": self.points, "color": self._color(), "width": 1.6}]
+            strokes=[{"points": self.points, "color": self._color(), "width": self._width()}]
         )
         return True
 
@@ -67,13 +90,14 @@ class InkTool(BaseTool):
         self.page = None
         self.view.pages[page_index].set_preview(strokes=[])
         if len(points) >= 2:
+            smoothed = _smooth_stroke(points)
             self.tab.push_op(
                 annot_op(
                     page_index,
                     "Ink",
-                    strokes=[points],
+                    strokes=[smoothed],
                     color=list(self._color()),
-                    width=1.6,
+                    width=self._width(),
                     opacity=1.0,
                 )
             )

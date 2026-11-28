@@ -1,29 +1,63 @@
-"""Document sidebar: thumbnails, outline, bookmarks, annotations, search."""
+"""Document sidebar: thumbnails, outline, bookmarks, annotations, search.
+
+The section strip is a wrapping row of labelled buttons (not a cramped tab
+bar), so the section names stay readable at any sidebar width.
+"""
 
 from __future__ import annotations
 
 from typing import Any
 
-from PyQt6.QtCore import QSize, Qt, pyqtSignal
+from PyQt6.QtCore import QEvent, QPoint, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QIcon, QImage, QPainter, QPixmap
-from PyQt6.QtWidgets import (QAbstractItemView, QHBoxLayout, QLabel,
-                             QListWidget, QListWidgetItem, QPushButton,
-                             QTabWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
-                             QWidget)
+from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QHBoxLayout, QLabel,
+                             QListWidget, QListWidgetItem, QMenu, QPushButton,
+                             QStackedWidget, QToolButton, QTreeWidget,
+                             QTreeWidgetItem, QVBoxLayout, QWidget)
+
+from . import icons
+from .flow_layout import FlowLayout
+from .ui_theme import active_theme
+
+_PLACEHOLDER_CACHE: dict[str, QIcon] = {}
 
 
-def placeholder_icon(label: str) -> QIcon:
+def _pixmap_icon(pixmap: QPixmap) -> QIcon:
+    """Keep thumbnails untinted when the list item is selected."""
+    icon = QIcon()
+    for mode in (
+        QIcon.Mode.Normal,
+        QIcon.Mode.Selected,
+        QIcon.Mode.Active,
+        QIcon.Mode.Disabled,
+    ):
+        icon.addPixmap(pixmap, mode)
+    return icon
+
+
+def placeholder_icon(label: str = "") -> QIcon:
+    theme = active_theme()
+    if not label:
+        cached = _PLACEHOLDER_CACHE.get(theme.id)
+        if cached is not None:
+            return cached
     pixmap = QPixmap(140, 180)
-    pixmap.fill(QColor("#2a2a31"))
+    pixmap.fill(QColor(theme.thumb))
     painter = QPainter(pixmap)
-    painter.setPen(QColor("#8b8b96"))
-    painter.drawText(pixmap.rect(), Qt.AlignmentFlag.AlignCenter, label)
+    painter.setPen(QColor(theme.thumb_text))
+    if label:
+        painter.drawText(pixmap.rect(), Qt.AlignmentFlag.AlignCenter, label)
     painter.end()
-    return QIcon(pixmap)
+    result = _pixmap_icon(pixmap)
+    if not label:
+        _PLACEHOLDER_CACHE[theme.id] = result
+    return result
 
 
-class Sidebar(QTabWidget):
+class Sidebar(QWidget):
     page_requested = pyqtSignal(int)
+    page_insert_requested = pyqtSignal(int, str)  # anchor page, "before"/"after"
+    pages_delete_requested = pyqtSignal(object)  # list[int]
     thumbnail_needed = pyqtSignal(int)
     bookmark_add_requested = pyqtSignal()
     bookmark_remove_requested = pyqtSignal(int)
@@ -32,15 +66,31 @@ class Sidebar(QTabWidget):
     annotation_delete_requested = pyqtSignal(str)
     annotation_recolor_requested = pyqtSignal(str)
     question_activated = pyqtSignal(int)
+    currentChanged = pyqtSignal(int)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setDocumentMode(True)
-        self.setTabPosition(QTabWidget.TabPosition.North)
-        self.setUsesScrollButtons(True)
-        self.setStyleSheet("QTabBar::tab { padding: 5px 7px; font-size: 11px; }")
+        self.setObjectName("sidePanel")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+
+        self._bar = QWidget(self)
+        self._bar.setObjectName("sideTabs")
+        self._bar.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self._flow = FlowLayout(self._bar, spacing=2)
+        self._flow.setContentsMargins(4, 4, 4, 4)
+        layout.addWidget(self._bar)
+
+        self._stack = QStackedWidget(self)
+        self._stack.currentChanged.connect(self._on_stack_changed)
+        layout.addWidget(self._stack, 1)
+
+        self._buttons: list[QToolButton] = []
 
         self.thumb_list = QListWidget(self)
+        self.thumb_list.setObjectName("thumbList")
         self.thumb_list.setViewMode(QListWidget.ViewMode.IconMode)
         self.thumb_list.setIconSize(QSize(140, 180))
         self.thumb_list.setGridSize(QSize(158, 212))
@@ -48,14 +98,20 @@ class Sidebar(QTabWidget):
         self.thumb_list.setMovement(QListWidget.Movement.Static)
         self.thumb_list.setSpacing(2)
         self.thumb_list.setUniformItemSizes(True)
-        self.thumb_list.currentRowChanged.connect(self._thumb_selected)
+        self.thumb_list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.thumb_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.thumb_list.customContextMenuRequested.connect(self._thumb_menu)
+        self.thumb_list.itemClicked.connect(self._thumb_clicked)
         self.thumb_list.verticalScrollBar().valueChanged.connect(self._request_visible_thumbs)
-        self.addTab(self.thumb_list, "Pg")
+        self.thumb_list.viewport().installEventFilter(self)
+        self.add_section(self.thumb_list, "pages", "Pages", "Thumbnails")
 
         self.outline = QTreeWidget(self)
         self.outline.setHeaderHidden(True)
+        self.outline.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.outline.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.outline.itemClicked.connect(self._outline_clicked)
-        self.addTab(self.outline, "TOC")
+        self.add_section(self.outline, "outline", "Outline", "Outline / table of contents")
 
         bookmarks_page = QWidget(self)
         bookmark_layout = QVBoxLayout(bookmarks_page)
@@ -71,44 +127,88 @@ class Sidebar(QTabWidget):
         bookmark_layout.addWidget(self.bookmark_list)
         self.add_bookmark_button.clicked.connect(self.bookmark_add_requested)
         self.remove_bookmark_button.clicked.connect(self._remove_bookmark)
-        self.addTab(bookmarks_page, "Bk")
+        self.add_section(bookmarks_page, "marks", "Marks", "Bookmarks")
 
         self.annot_list = QListWidget(self)
         self.annot_list.itemClicked.connect(self._annotation_clicked)
         self.annot_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.annot_list.customContextMenuRequested.connect(self._annotation_menu)
-        self.addTab(self.annot_list, "An")
+        self.add_section(self.annot_list, "notes", "Notes", "Annotations")
 
         self.search_list = QListWidget(self)
         self.search_list.itemClicked.connect(self._search_clicked)
-        self.addTab(self.search_list, "Find")
+        self.add_section(self.search_list, "find", "Find", "Search results")
 
         self.question_list = QListWidget(self)
         self.question_list.itemClicked.connect(self._question_clicked)
-        self.addTab(self.question_list, "Q")
-        for index, tooltip in enumerate(("Thumbnails", "Outline", "Bookmarks",
-                                         "Annotations", "Search results", "Answer blocks")):
-            self.setTabToolTip(index, tooltip)
+        self.add_section(self.question_list, "blocks", "Blocks", "Answer blocks")
 
         self._thumb_count = 0
         self._syncing = False
 
+    # -- section strip ---------------------------------------------------
+    def add_section(self, page: QWidget, icon_name: str, label: str,
+                    tooltip: str) -> None:
+        index = self._stack.addWidget(page)
+        button = QToolButton(self._bar)
+        button.setToolTip(f"{label} — {tooltip}" if label != tooltip else tooltip)
+        button.setIconSize(QSize(18, 18))
+        icons.set_icon(button, icon_name)
+        button.setCheckable(True)
+        button.setChecked(index == 0)
+        button.clicked.connect(lambda checked=False, i=index: self._pick(i))
+        self._flow.addWidget(button)
+        self._buttons.append(button)
+
+    def _on_stack_changed(self, index: int) -> None:
+        for i, button in enumerate(self._buttons):
+            button.setChecked(i == index)
+        self.currentChanged.emit(index)
+
+    def _pick(self, index: int) -> None:
+        if self._stack.currentIndex() == index:
+            self._buttons[index].setChecked(True)
+            return
+        self._stack.setCurrentIndex(index)
+
+    def setCurrentWidget(self, widget: QWidget) -> None:  # noqa: N802 (Qt naming)
+        self._stack.setCurrentWidget(widget)
+
+    def indexOf(self, widget: QWidget) -> int:  # noqa: N802 (Qt naming)
+        return self._stack.indexOf(widget)
+
     # -- thumbnails ------------------------------------------------------
+    def eventFilter(self, obj: Any, event: QEvent) -> bool:
+        thumb = getattr(self, "thumb_list", None)
+        if thumb is not None and obj is thumb.viewport() and event.type() in (
+            QEvent.Type.Resize,
+            QEvent.Type.Show,
+        ):
+            self._request_visible_thumbs()
+        return super().eventFilter(obj, event)
+
     def populate_thumbnails(self, count: int) -> None:
         self.thumb_list.clear()
         self._thumb_count = count
-        for index in range(count):
-            item = QListWidgetItem(placeholder_icon(str(index + 1)), str(index + 1))
-            item.setTextAlignment(Qt.AlignmentFlag.AlignHCenter)
-            item.setData(Qt.ItemDataRole.UserRole, index)
-            self.thumb_list.addItem(item)
+        # Share one lightweight placeholder icon across all pages so opening
+        # large (500+ page) PDFs stays instantaneous instead of painting N pixmaps.
+        shared_icon = placeholder_icon("")
+        self.thumb_list.setUpdatesEnabled(False)
+        try:
+            for index in range(count):
+                item = QListWidgetItem(shared_icon, str(index + 1))
+                item.setTextAlignment(Qt.AlignmentFlag.AlignHCenter)
+                item.setData(Qt.ItemDataRole.UserRole, index)
+                self.thumb_list.addItem(item)
+        finally:
+            self.thumb_list.setUpdatesEnabled(True)
         self._request_visible_thumbs()
 
     def set_thumbnail(self, page: int, image: QImage) -> None:
         item = self.thumb_list.item(page)
         if item is None:
             return
-        item.setIcon(QIcon(QPixmap.fromImage(image)))
+        item.setIcon(_pixmap_icon(QPixmap.fromImage(image)))
 
     def select_thumb(self, page: int) -> None:
         if page < 0 or page >= self.thumb_list.count():
@@ -118,19 +218,84 @@ class Sidebar(QTabWidget):
         self.thumb_list.scrollToItem(self.thumb_list.item(page),
                                      QAbstractItemView.ScrollHint.EnsureVisible)
         self._syncing = False
+        self._request_visible_thumbs()
+
+    def _thumb_clicked(self, item: QListWidgetItem) -> None:
+        if self._syncing:
+            return
+        mods = QApplication.keyboardModifiers()
+        if mods & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier):
+            return
+        row = self.thumb_list.row(item)
+        if row >= 0:
+            self.page_requested.emit(row)
 
     def _thumb_selected(self, row: int) -> None:
         if self._syncing or row < 0:
             return
         self.page_requested.emit(row)
 
+    def _thumb_menu(self, pos: Any) -> None:
+        item = self.thumb_list.itemAt(pos)
+        if item is None:
+            return
+        if not item.isSelected():
+            self.thumb_list.clearSelection()
+            item.setSelected(True)
+            self.thumb_list.setCurrentItem(item)
+        anchor = self.thumb_list.row(item)
+        selected = sorted({self.thumb_list.row(entry) for entry in self.thumb_list.selectedItems()})
+        if not selected:
+            selected = [anchor]
+        menu = QMenu(self)
+        before = menu.addAction("Insert blank page before…")
+        after = menu.addAction("Insert blank page after…")
+        menu.addSeparator()
+        noun = "page" if len(selected) == 1 else f"{len(selected)} pages"
+        delete = menu.addAction(f"Delete {noun}…")
+        delete.setEnabled(len(selected) < self.thumb_list.count())
+        chosen = menu.exec(self.thumb_list.mapToGlobal(pos))
+        if chosen is before:
+            self.page_insert_requested.emit(anchor, "before")
+        elif chosen is after:
+            self.page_insert_requested.emit(anchor, "after")
+        elif chosen is delete:
+            self.pages_delete_requested.emit(selected)
+
     def _request_visible_thumbs(self) -> None:
         if self._thumb_count == 0:
             return
-        first = max(0, self.thumb_list.indexAt(self.thumb_list.rect().topLeft()).row())
+        vp = self.thumb_list.viewport().rect()
+        # Sample across the top and bottom of the viewport so padding/margins at
+        # (0, 0) never cause indexAt() to miss and wrongly reset to page 0.
+        first = -1
+        last = -1
+        grid_w = max(1, self.thumb_list.gridSize().width())
+        grid_h = max(1, self.thumb_list.gridSize().height())
+        if vp.width() > 0 and vp.height() > 0:
+            for y_off in (8, grid_h // 2, min(vp.height() - 1, grid_h)):
+                for x_off in (min(vp.width() - 1, grid_w // 2), vp.width() // 2):
+                    idx = self.thumb_list.indexAt(QPoint(x_off, y_off))
+                    if idx.isValid():
+                        first = idx.row()
+                        break
+                if first >= 0:
+                    break
+            for y_off in (max(0, vp.height() - 8), max(0, vp.height() - grid_h // 2)):
+                for x_off in (max(0, vp.width() - grid_w // 2), vp.width() // 2, min(vp.width() - 1, grid_w // 2)):
+                    idx = self.thumb_list.indexAt(QPoint(x_off, y_off))
+                    if idx.isValid():
+                        last = max(last, idx.row())
         if first < 0:
-            first = max(0, self.thumb_list.currentRow())
-        last = min(self._thumb_count - 1, first + 12)
+            cols = max(1, vp.width() // grid_w) if vp.width() > 0 else 1
+            scroll_y = self.thumb_list.verticalScrollBar().value()
+            first = max(0, (scroll_y // grid_h) * cols)
+        if last < first:
+            cols = max(1, vp.width() // grid_w) if vp.width() > 0 else 1
+            vis_rows = max(4, (vp.height() // grid_h) + 2) if vp.height() > 0 else 8
+            last = first + cols * vis_rows
+        first = max(0, first - 2)
+        last = min(self._thumb_count - 1, last + 4)
         for page in range(first, last + 1):
             self.thumbnail_needed.emit(page)
 
@@ -143,6 +308,7 @@ class Sidebar(QTabWidget):
                 continue
             level, title, page = int(entry[0]), str(entry[1]), int(entry[2])
             item = QTreeWidgetItem([title])
+            item.setToolTip(0, f"{title}  (page {page})")
             item.setData(0, Qt.ItemDataRole.UserRole, page - 1)
             while stack and stack[-1][0] >= level:
                 stack.pop()
@@ -163,7 +329,7 @@ class Sidebar(QTabWidget):
         self.bookmark_list.clear()
         for bookmark in bookmarks:
             item = QListWidgetItem(f"p. {int(bookmark.get('page', 0)) + 1}  {bookmark.get('title', '')}")
-            item.setData(Qt.ItemDataRole.UserRole, int(bookmark.get("page", 0)))
+            item.setData(Qt.ItemDataRole.UserRole, int(bookmark.get('page', 0)))
             self.bookmark_list.addItem(item)
 
     def _bookmark_clicked(self, item: QListWidgetItem) -> None:
@@ -178,11 +344,17 @@ class Sidebar(QTabWidget):
     def set_annotations(self, entries: list[dict[str, Any]]) -> None:
         self.annot_list.clear()
         for entry in entries:
-            label = f"p. {int(entry['page']) + 1}  {entry.get('subtype', 'Note')}"
+            snippet = " ".join(str(entry.get("text", "")).split())
+            if len(snippet) > 48:
+                snippet = snippet[:47] + "…"
+            subtype = str(entry.get("subtype", "Note"))
+            label = f"p. {int(entry['page']) + 1}  ·  {subtype}"
+            if snippet:
+                label += f" — {snippet}"
             item = QListWidgetItem(label)
             item.setData(Qt.ItemDataRole.UserRole, str(entry.get("id", "")))
             item.setData(Qt.ItemDataRole.UserRole + 1, int(entry["page"]))
-            item.setToolTip(str(entry.get("text", "")))
+            item.setToolTip(str(entry.get("text", "")) or label)
             self.annot_list.addItem(item)
 
     def _annotation_clicked(self, item: QListWidgetItem) -> None:

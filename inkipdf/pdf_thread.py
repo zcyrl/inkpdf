@@ -47,6 +47,8 @@ class DocState:
     annot_map: dict[str, list[int]] = field(default_factory=dict)
     toc: list[list[Any]] = field(default_factory=list)
     encrypted: bool = False
+    base_page_count: int = 0
+    grid_pages: dict[int, str] = field(default_factory=dict)
 
     def page(self, index: int) -> pymupdf.Page:
         return self.doc[index]
@@ -75,19 +77,21 @@ def _effective_ops(ops: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def _qimage(pix: pymupdf.Pixmap, color_mode: str) -> QImage:
     width, height, stride = pix.width, pix.height, pix.stride
-    raw = np.frombuffer(pix.samples, dtype=np.uint8)
-    if stride < width * 3:
+    if color_mode == "normal" or stride < width * 3:
         return QImage(pix.samples, width, height, stride, QImage.Format.Format_RGB888).copy()
+    raw = np.frombuffer(pix.samples, dtype=np.uint8)
     rgb = raw.reshape(height, stride)[:, : width * 3].reshape(height, width, 3)
     if color_mode == "invert":
-        rgb = 255 - rgb
+        out = np.ascontiguousarray(255 - rgb)
     elif color_mode == "sepia":
         sepia = np.array(
             [[0.393, 0.769, 0.189], [0.349, 0.686, 0.168], [0.272, 0.534, 0.131]],
             dtype=np.float32,
         )
-        rgb = np.clip(rgb.astype(np.float32) @ sepia.T, 0, 255).astype(np.uint8)
-    return QImage(rgb.tobytes(), width, height, width * 3, QImage.Format.Format_RGB888).copy()
+        out = np.ascontiguousarray(np.clip(rgb.astype(np.float32) @ sepia.T, 0, 255).astype(np.uint8))
+    else:
+        return QImage(pix.samples, width, height, stride, QImage.Format.Format_RGB888).copy()
+    return QImage(out.data, width, height, width * 3, QImage.Format.Format_RGB888).copy()
 
 
 class PdfWorker(QThread):
@@ -101,6 +105,7 @@ class PdfWorker(QThread):
         self._docs: dict[str, DocState] = {}
         self._gen: dict[str, int] = {}
         self._search_token: dict[str, int] = {}
+        self._question_token: dict[str, int] = {}
         self._handlers: dict[str, Callable[[dict[str, Any]], None]] = {
             "open_document": self._open_document,
             "close_document": self._close_document,
@@ -135,23 +140,31 @@ class PdfWorker(QThread):
         doc_id = str(payload.get("doc_id", ""))
         if kind == "render" and doc_id:
             self._gen[doc_id] = max(self._gen.get(doc_id, 0), int(payload.get("gen", 0)))
-        if kind == "search" and doc_id:
+        if kind == "search" and doc_id and "start_page" not in payload:
             self._search_token[doc_id] = token
-        self._queue.put((self._priority(kind), next(self._seq), kind, payload))
+        if kind == "detect_questions" and doc_id and "start_page" not in payload:
+            self._question_token[doc_id] = token
+        prio = payload.get("priority_hint")
+        priority = int(prio) if prio is not None else self._priority(kind)
+        self._queue.put((priority, next(self._seq), kind, payload))
         return token
 
     @staticmethod
     def _priority(kind: str) -> int:
         # Lower is more urgent.  Interactive results must never wait behind
         # a backlog of thumbnail or study-scan jobs.
+        if kind == "quit":
+            return -1
         if kind in {"words", "links", "open_document", "close_document",
                     "apply_op", "rebuild", "save", "ocr_page", "pick_style",
                     "background", "sample_pixel", "form_fields", "set_form"}:
             return 0
         if kind in {"render", "snapshot", "export_answers"}:
             return 1
-        if kind in {"search", "export_png", "print_pages"}:
+        if kind in {"detect_lines", "text_lines"}:
             return 2
+        if kind in {"search", "export_png", "print_pages"}:
+            return 4
         if kind == "thumbnail":
             return 8
         if kind == "detect_questions":
@@ -160,6 +173,7 @@ class PdfWorker(QThread):
 
     def stop(self) -> None:
         self._stop = True
+        self._queue.put((-1, next(self._seq), "quit", {}))
 
     def run(self) -> None:
         while not self._stop:
@@ -180,6 +194,7 @@ class PdfWorker(QThread):
                     {
                         "doc_id": payload.get("doc_id", ""),
                         "job": kind,
+                        "structural": bool(payload.get("structural")),
                         "message": str(exc),
                         "traceback": traceback.format_exc(),
                     },
@@ -207,11 +222,15 @@ class PdfWorker(QThread):
         color_mode: str,
         clip: tuple[float, float, float, float] | None = None,
     ) -> QImage:
-        total = max(1.0, scale * max(0.25, dpr))
-        if page.rect.width * page.rect.height * total * total > MAX_PIXELS:
-            total = max(0.25, (MAX_PIXELS / (page.rect.width * page.rect.height)) ** 0.5)
+        total = max(0.15, scale * max(0.25, dpr))
+        clip_rect = (pymupdf.Rect(clip) & page.rect) if clip else None
+        if clip_rect is not None and (clip_rect.is_empty or clip_rect.width < 1.0 or clip_rect.height < 1.0):
+            clip_rect = None
+        area_rect = clip_rect if clip_rect is not None else page.rect
+        area = max(1.0, area_rect.width * area_rect.height)
+        if area * total * total > MAX_PIXELS:
+            total = max(0.15, (MAX_PIXELS / area) ** 0.5)
         matrix = pymupdf.Matrix(total, total)
-        clip_rect = pymupdf.Rect(clip) if clip else None
         pix = page.get_pixmap(matrix=matrix, clip=clip_rect, alpha=False, colorspace=pymupdf.csRGB)
         return _qimage(pix, color_mode)
 
@@ -243,6 +262,7 @@ class PdfWorker(QThread):
                     },
                 )
                 return
+        base_page_count = doc.page_count
         pages = [
             PageGeom(page.rect.width, page.rect.height, page.rotation)
             for page in doc
@@ -250,13 +270,25 @@ class PdfWorker(QThread):
         toc = doc.get_toc(simple=True) or []
         state = DocState(doc_id, Path(payload.get("path", path)), path, base_bytes,
                          password, doc, pages, toc=toc, encrypted=was_encrypted)
+        state.base_page_count = base_page_count
         self._docs[doc_id] = state
         warnings: list[str] = []
-        for raw in _effective_ops(list(payload.get("ops", []))):
+        ops = _effective_ops(list(payload.get("ops", [])))
+        for raw in ops:
             try:
                 pdf_ops.apply_operation(doc, raw, state.annot_map)
             except Exception as exc:
                 warnings.append(f"Could not restore edit: {exc}")
+        # Page operations change geometry, so pages are measured after replay.
+        pdf_ops.sanitize_toc(doc)
+        state.pages = [
+            PageGeom(page.rect.width, page.rect.height, page.rotation)
+            for page in doc
+        ]
+        state.toc = doc.get_toc(simple=True) or []
+        state.grid_pages = pdf_ops.grid_page_map(ops, base_page_count)
+        pages = state.pages
+        toc = state.toc
         self.result.emit(
             "open_done",
             {
@@ -282,42 +314,56 @@ class PdfWorker(QThread):
     def _render(self, payload: dict[str, Any]) -> None:
         state = self._state(payload)
         quality = str(payload.get("quality", "sharp"))
-        if quality != "low" and int(payload.get("gen", 0)) < self._gen.get(state.doc_id, 0):
+        if int(payload.get("gen", 0)) < self._gen.get(state.doc_id, 0):
             return
-        page = state.page(int(payload["page"]))
+        page_index = int(payload["page"])
+        if not (0 <= page_index < state.doc.page_count):
+            return
+        page = state.page(page_index)
+        dpr = float(payload.get("dpr", 1.0))
+        clip = payload.get("clip")
+        clip_tuple = tuple(float(v) for v in clip) if clip else None
         image = self._render_image(
             page,
             float(payload.get("scale", 1.0)),
-            float(payload.get("dpr", 1.0)),
+            dpr,
             str(payload.get("color_mode", "normal")),
-            payload.get("clip"),
+            clip_tuple,
         )
+        # Re-check generation after rendering so we don't emit already-stale bitmaps.
+        if int(payload.get("gen", 0)) < self._gen.get(state.doc_id, 0):
+            return
         self.result.emit(
             "rendered",
             {
                 "doc_id": state.doc_id,
-                "page": int(payload["page"]),
+                "page": page_index,
                 "image": image,
                 "scale": float(payload.get("scale", 1.0)),
+                "dpr": dpr,
                 "quality": quality,
                 "token": int(payload["token"]),
                 "gen": int(payload.get("gen", 0)),
-                "clip": payload.get("clip"),
+                "clip": list(clip_tuple) if clip_tuple else None,
                 "color_mode": str(payload.get("color_mode", "normal")),
             },
         )
 
     def _thumbnail(self, payload: dict[str, Any]) -> None:
         state = self._state(payload)
-        page = state.page(int(payload["page"]))
+        page_index = int(payload["page"])
+        if not (0 <= page_index < state.doc.page_count):
+            return
+        page = state.page(page_index)
         width = float(payload.get("width", 160))
+        dpr = max(1.0, min(2.0, float(payload.get("dpr", 1.0))))
         scale = width / max(1.0, page.rect.width)
-        image = self._render_image(page, scale, 1.0, "normal")
+        image = self._render_image(page, scale, dpr, "normal")
         self.result.emit(
             "thumbnail",
             {
                 "doc_id": state.doc_id,
-                "page": int(payload["page"]),
+                "page": page_index,
                 "image": image,
                 "token": int(payload["token"]),
             },
@@ -325,7 +371,10 @@ class PdfWorker(QThread):
 
     def _words(self, payload: dict[str, Any]) -> None:
         state = self._state(payload)
-        page = state.page(int(payload["page"]))
+        page_index = int(payload["page"])
+        if not (0 <= page_index < state.doc.page_count):
+            return
+        page = state.page(page_index)
         words = []
         for item in page.get_text("words"):
             x0, y0, x1, y1 = _normalized_rect(page, pymupdf.Rect(item[:4]))
@@ -345,7 +394,7 @@ class PdfWorker(QThread):
             "words",
             {
                 "doc_id": state.doc_id,
-                "page": int(payload["page"]),
+                "page": page_index,
                 "words": words,
                 "token": int(payload["token"]),
             },
@@ -353,19 +402,42 @@ class PdfWorker(QThread):
 
     def _links(self, payload: dict[str, Any]) -> None:
         state = self._state(payload)
-        page = state.page(int(payload["page"]))
+        page_index = int(payload["page"])
+        if not (0 <= page_index < state.doc.page_count):
+            return
+        page = state.page(page_index)
         links: list[dict[str, Any]] = []
         for link in page.get_links():
-            item = dict(link)
-            if "from" in link and link["from"] is not None:
-                item["rect"] = _normalized_rect(page, pymupdf.Rect(link["from"]))
-            link["from"] = None
-            item.pop("from", None)
+            rect = None
+            raw_from = link.get("from")
+            if raw_from is not None:
+                # PyMuPDF page.get_links() already returns rects in display space.
+                r = pymupdf.Rect(raw_from).normalize()
+                rect = (float(r.x0), float(r.y0), float(r.x1), float(r.y1))
+            target_page = link.get("page")
+            target_to = None
+            if target_page is None and link.get("name"):
+                try:
+                    resolved = state.doc.resolve_link(link)
+                    if resolved and resolved.get("page", -1) >= 0:
+                        target_page = int(resolved["page"])
+                        if resolved.get("to") is not None:
+                            pt = pymupdf.Point(resolved["to"])
+                            target_to = (float(pt.x), float(pt.y))
+                except Exception:
+                    pass
+            elif link.get("to") is not None:
+                try:
+                    pt = pymupdf.Point(link["to"])
+                    target_to = (float(pt.x), float(pt.y))
+                except Exception:
+                    pass
             links.append(
                 {
                     "kind": int(link.get("kind", 0)),
-                    "rect": item.get("rect"),
-                    "page": link.get("page"),
+                    "rect": rect,
+                    "page": target_page,
+                    "to": target_to,
                     "uri": link.get("uri"),
                     "file": link.get("file"),
                     "name": link.get("name"),
@@ -373,32 +445,44 @@ class PdfWorker(QThread):
             )
         self.result.emit(
             "links",
-            {"doc_id": state.doc_id, "page": int(payload["page"]), "links": links},
+            {"doc_id": state.doc_id, "page": page_index, "links": links},
         )
 
     def _annots(self, payload: dict[str, Any]) -> None:
         state = self._state(payload)
-        page = state.page(int(payload["page"]))
+        page_index = int(payload["page"])
+        if not (0 <= page_index < state.doc.page_count):
+            return
+        page = state.page(page_index)
+        owned_xrefs = {
+            xref for xrefs in state.annot_map.values() for xref in xrefs
+        }
         items: list[dict[str, Any]] = []
         for annot in page.annots() or []:
+            if annot.xref in owned_xrefs:
+                continue
             rect = _normalized_rect(page, annot.rect)
+            info = annot.info or {}
             items.append(
                 {
                     "xref": annot.xref,
                     "type": annot.type[1] if annot.type else "Unknown",
                     "rect": list(rect),
-                    "content": annot.info.get("content", ""),
+                    "content": str(info.get("content") or ""),
+                    "title": str(info.get("title") or ""),
                     "color": list(annot.colors.get("stroke") or (1, 0.8, 0)),
                 }
             )
         self.result.emit(
             "annots",
-            {"doc_id": state.doc_id, "page": int(payload["page"]), "annots": items},
+            {"doc_id": state.doc_id, "page": page_index, "annots": items},
         )
 
     def _search(self, payload: dict[str, Any]) -> None:
         state = self._state(payload)
         token = int(payload["token"])
+        if self._search_token.get(state.doc_id) != token:
+            return
         query = str(payload.get("query", ""))
         if not query:
             self.result.emit("search_done", {"doc_id": state.doc_id, "token": token, "count": 0})
@@ -408,8 +492,10 @@ class PdfWorker(QThread):
         if payload.get("whole_word"):
             pattern = rf"(?<!\w){pattern}(?!\w)"
         regex = re.compile(pattern, flags)
-        total = 0
-        for index in range(state.doc.page_count):
+        start_page = int(payload.get("start_page", 0))
+        total = int(payload.get("total", 0))
+        batch_end = min(state.doc.page_count, start_page + 8)
+        for index in range(start_page, batch_end):
             if self._search_token.get(state.doc_id) != token:
                 return
             page = state.page(index)
@@ -459,6 +545,20 @@ class PdfWorker(QThread):
                         "count": total,
                     },
                 )
+        if batch_end < state.doc.page_count:
+            if self._search_token.get(state.doc_id) != token:
+                return
+            self._queue.put((
+                self._priority("search"),
+                next(self._seq),
+                "search",
+                {
+                    **payload,
+                    "start_page": batch_end,
+                    "total": total,
+                },
+            ))
+            return
         self.result.emit(
             "search_done",
             {"doc_id": state.doc_id, "token": token, "count": total},
@@ -490,7 +590,13 @@ class PdfWorker(QThread):
     def _detect_lines(self, payload: dict[str, Any]) -> None:
         state = self._state(payload)
         index = int(payload["page"])
-        lines = self._analyze_lines(state, index)
+        if not (0 <= index < state.doc.page_count):
+            return
+        # Dense generated stationery (squared/dotted/graph/staff) is not a set
+        # of answer lines; writing on those pages stays free-form.  Lined grid
+        # pages deliberately keep their rules so handwriting snaps to them.
+        pattern = state.grid_pages.get(index)
+        lines = [] if pattern in {"squared", "dotted", "graph", "staff"} else self._analyze_lines(state, index)
         self.result.emit(
             "lines",
             {
@@ -515,9 +621,18 @@ class PdfWorker(QThread):
         from .analysis import lines as lines_module
 
         state = self._state(payload)
-        entries: list[dict[str, Any]] = []
-        counter = 0
-        for index in range(state.doc.page_count):
+        token = int(payload["token"])
+        if self._question_token.get(state.doc_id) != token:
+            return
+        entries: list[dict[str, Any]] = list(payload.get("entries") or [])
+        counter = int(payload.get("counter", 0))
+        start_page = int(payload.get("start_page", 0))
+        batch_end = min(state.doc.page_count, start_page + 4)
+        for index in range(start_page, batch_end):
+            if self._question_token.get(state.doc_id) != token:
+                return
+            if index in state.grid_pages:
+                continue
             try:
                 _lines, blocks = lines_module.detect_answer_blocks(state.page(index), index)
             except Exception:
@@ -532,9 +647,24 @@ class PdfWorker(QThread):
                         "pitch": block.pitch,
                     }
                 )
+        if batch_end < state.doc.page_count:
+            if self._question_token.get(state.doc_id) != token:
+                return
+            self._queue.put((
+                self._priority("detect_questions"),
+                next(self._seq),
+                "detect_questions",
+                {
+                    **payload,
+                    "start_page": batch_end,
+                    "entries": entries,
+                    "counter": counter,
+                },
+            ))
+            return
         self.result.emit(
             "questions",
-            {"doc_id": state.doc_id, "entries": entries, "token": int(payload["token"])},
+            {"doc_id": state.doc_id, "entries": entries, "token": token},
         )
 
     def _text_lines(self, payload: dict[str, Any]) -> None:
@@ -542,6 +672,8 @@ class PdfWorker(QThread):
 
         state = self._state(payload)
         index = int(payload["page"])
+        if not (0 <= index < state.doc.page_count):
+            return
         page = state.page(index)
         lines = text_style.extract_text_lines(page)
         result = []
@@ -583,11 +715,14 @@ class PdfWorker(QThread):
         from .analysis import background
 
         state = self._state(payload)
-        page = state.page(int(payload["page"]))
+        index = int(payload["page"])
+        if not (0 <= index < state.doc.page_count):
+            return
+        page = state.page(index)
         color = background.background_color(page, tuple(payload["bbox"]))
         self.result.emit(
             "background",
-            {"doc_id": state.doc_id, "page": int(payload["page"]), "color": list(color),
+            {"doc_id": state.doc_id, "page": index, "color": list(color),
              "token": int(payload["token"])},
         )
 
@@ -597,7 +732,10 @@ class PdfWorker(QThread):
         from .analysis import background, fonts, text_style
 
         state = self._state(payload)
-        page = state.page(int(payload["page"]))
+        index = int(payload["page"])
+        if not (0 <= index < state.doc.page_count):
+            return
+        page = state.page(index)
         lines = text_style.extract_text_lines(page)
         style = text_style.style_at(lines, float(payload["x"]), float(payload["y"]))
         if style is None:
@@ -630,7 +768,10 @@ class PdfWorker(QThread):
         from .analysis import background
 
         state = self._state(payload)
-        page = state.page(int(payload["page"]))
+        index = int(payload["page"])
+        if not (0 <= index < state.doc.page_count):
+            return
+        page = state.page(index)
         color = background.sample_pixel(page, float(payload["x"]), float(payload["y"]))
         self.result.emit(
             "sampled_pixel",
@@ -639,16 +780,13 @@ class PdfWorker(QThread):
 
     def _snapshot(self, payload: dict[str, Any]) -> None:
         state = self._state(payload)
-        page = state.page(int(payload["page"]))
+        index = int(payload["page"])
+        if not (0 <= index < state.doc.page_count):
+            return
+        page = state.page(index)
         scale = float(payload.get("scale", 2.0))
-        image = self._render_image(page, scale, 1.0, "normal")
         x0, y0, x1, y1 = [float(v) for v in payload["rect"]]
-        left = max(0, int(x0 * scale))
-        top = max(0, int(y0 * scale))
-        right = min(image.width(), int(x1 * scale))
-        bottom = min(image.height(), int(y1 * scale))
-        if right > left and bottom > top:
-            image = image.copy(left, top, right - left, bottom - top)
+        image = self._render_image(page, scale, 1.0, "normal", clip=(x0, y0, x1, y1))
         self.result.emit(
             "snapshot_ready",
             {"doc_id": state.doc_id, "image": image, "token": int(payload["token"])},
@@ -671,11 +809,19 @@ class PdfWorker(QThread):
             doc.authenticate(state.password)
         state.annot_map.clear()
         warnings: list[str] = []
-        for raw in _effective_ops(list(payload.get("ops", []))):
+        ops = _effective_ops(list(payload.get("ops", [])))
+        for raw in ops:
             try:
                 pdf_ops.apply_operation(doc, raw, state.annot_map)
             except Exception as exc:
                 warnings.append(str(exc))
+        pdf_ops.sanitize_toc(doc)
+        state.pages = [
+            PageGeom(page.rect.width, page.rect.height, page.rotation)
+            for page in doc
+        ]
+        state.toc = doc.get_toc(simple=True) or []
+        state.grid_pages = pdf_ops.grid_page_map(ops, state.base_page_count)
         old = state.doc
         state.doc = doc
         try:
@@ -684,7 +830,19 @@ class PdfWorker(QThread):
             pass
         self.result.emit(
             "rebuilt",
-            {"doc_id": state.doc_id, "ops": len(payload.get("ops", [])), "warnings": warnings},
+            {
+                "doc_id": state.doc_id,
+                "ops": len(payload.get("ops", [])),
+                "warnings": warnings,
+                "pages": [
+                    {"width": p.width, "height": p.height, "rotation": p.rotation}
+                    for p in state.pages
+                ],
+                "page_count": len(state.pages),
+                "toc": state.toc,
+                "structural": bool(payload.get("structural")),
+                "affected_pages": payload.get("affected_pages"),
+            },
         )
 
     def _save(self, payload: dict[str, Any]) -> None:
@@ -713,6 +871,14 @@ class PdfWorker(QThread):
                     pdf_ops.apply_operation(temporary_doc, raw, annot_map)
                 except Exception:
                     pass
+            pdf_ops.sanitize_toc(temporary_doc)
+            if payload.get("flatten"):
+                # "Export flattened PDF" must not depend on the viewer showing
+                # annotation layers: bake ink, notes and shapes into the page.
+                try:
+                    temporary_doc.bake(annots=True, widgets=False)
+                except Exception:
+                    pass
             doc = temporary_doc
         tmp = target.with_name(target.name + ".inkpdf-tmp")
         kwargs: dict[str, Any] = {"garbage": 3, "deflate": True}
@@ -724,12 +890,24 @@ class PdfWorker(QThread):
         finally:
             if temporary_doc is not None:
                 temporary_doc.close()
-        self.result.emit("saved", {"doc_id": state.doc_id, "path": str(target)})
+        self.result.emit(
+            "saved",
+            {
+                "doc_id": state.doc_id,
+                "path": str(target),
+                "is_copy": bool(payload.get("is_copy", False)),
+            },
+        )
 
     def _print_pages(self, payload: dict[str, Any]) -> None:
         state = self._state(payload)
-        dpi = float(payload.get("dpi", 150))
-        for index in range(state.doc.page_count):
+        dpi = float(payload.get("dpi", 240))
+        first = max(0, int(payload.get("from_page", 0)))
+        last = min(state.doc.page_count - 1, int(payload.get("to_page", state.doc.page_count - 1)))
+        if last < first:
+            self.result.emit("print_done", {"doc_id": state.doc_id})
+            return
+        for index in range(first, last + 1):
             page = state.page(index)
             image = self._render_image(page, dpi / 72.0, 1.0, "normal")
             self.result.emit(
@@ -737,7 +915,7 @@ class PdfWorker(QThread):
                 {
                     "doc_id": state.doc_id,
                     "index": index,
-                    "last": index == state.doc.page_count - 1,
+                    "last": index == last,
                     "image": image,
                 },
             )
@@ -759,18 +937,33 @@ class PdfWorker(QThread):
         out = pymupdf.open()
         for page in state.doc:
             out.new_page(width=page.rect.width, height=page.rect.height)
-        write_ops = [op for op in _effective_ops(list(payload.get("ops", [])))
-                     if op.get("kind") in {"write", "rewrite"}]
-        pdf_ops.write_answer_text(out, write_ops)
+        all_ops = _effective_ops(list(payload.get("ops", [])))
+        exported = pdf_ops.export_answers_to(out, all_ops)
         target = Path(payload["path"])
+        if exported <= 0:
+            out.close()
+            self.result.emit(
+                "export_done",
+                {"doc_id": state.doc_id, "path": str(target), "empty": True},
+            )
+            return
         target.parent.mkdir(parents=True, exist_ok=True)
+        # Flatten ink/notes into the page so the answer copy looks the same in
+        # viewers that hide annotations and when printed.
+        try:
+            out.bake(annots=True, widgets=False)
+        except Exception:
+            pass
         out.save(target, garbage=3, deflate=True)
         out.close()
         self.result.emit("export_done", {"doc_id": state.doc_id, "path": str(target)})
 
     def _ocr_page(self, payload: dict[str, Any]) -> None:
         state = self._state(payload)
-        page = state.page(int(payload["page"]))
+        page_index = int(payload["page"])
+        if not (0 <= page_index < state.doc.page_count):
+            return
+        page = state.page(page_index)
         try:
             from PIL import Image
             import pytesseract
@@ -781,8 +974,16 @@ class PdfWorker(QThread):
             )
             return
         pix = page.get_pixmap(dpi=300, alpha=False)
+        pdf_ops._ensure_wrapped(page)
         image = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
-        data = pytesseract.image_to_data(image, output_type=pytesseract.Output.DICT)
+        try:
+            data = pytesseract.image_to_data(image, output_type=pytesseract.Output.DICT)
+        except Exception as exc:
+            self.result.emit(
+                "ocr_error",
+                {"doc_id": state.doc_id, "message": f"OCR failed: {exc}"},
+            )
+            return
         scale = 72.0 / 300.0
         items: list[dict[str, Any]] = []
         for i, text in enumerate(data.get("text", [])):
@@ -806,13 +1007,21 @@ class PdfWorker(QThread):
                 pass
         self.result.emit(
             "ocr_done",
-            {"doc_id": state.doc_id, "page": int(payload["page"]),
+            {"doc_id": state.doc_id, "page": page_index,
              "words": len(items), "items": items},
         )
 
     def _form_fields(self, payload: dict[str, Any]) -> None:
         state = self._state(payload)
-        page = state.page(int(payload["page"]))
+        page_index = int(payload["page"])
+        if not (0 <= page_index < state.doc.page_count):
+            self.result.emit(
+                "form_fields",
+                {"doc_id": state.doc_id, "page": page_index, "fields": [],
+                 "token": int(payload["token"])},
+            )
+            return
+        page = state.page(page_index)
         fields = []
         for widget in page.widgets() or []:
             fields.append(
@@ -826,13 +1035,16 @@ class PdfWorker(QThread):
             )
         self.result.emit(
             "form_fields",
-            {"doc_id": state.doc_id, "page": int(payload["page"]), "fields": fields,
+            {"doc_id": state.doc_id, "page": page_index, "fields": fields,
              "token": int(payload["token"])},
         )
 
     def _set_form(self, payload: dict[str, Any]) -> None:
         state = self._state(payload)
-        page = state.page(int(payload["page"]))
+        page_index = int(payload["page"])
+        if not (0 <= page_index < state.doc.page_count):
+            return
+        page = state.page(page_index)
         changes: dict[str, Any] = payload.get("values", {})
         changed = 0
         for widget in page.widgets() or []:
@@ -845,5 +1057,5 @@ class PdfWorker(QThread):
                     pass
         self.result.emit(
             "form_set",
-            {"doc_id": state.doc_id, "page": int(payload["page"]), "changed": changed},
+            {"doc_id": state.doc_id, "page": page_index, "changed": changed},
         )

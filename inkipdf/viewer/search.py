@@ -39,6 +39,11 @@ class SearchState:
             pages.setdefault(hit.page, []).append(hit.rect)
         return pages
 
+    def active_hit(self) -> SearchHit | None:
+        if 0 <= self.current < len(self.hits):
+            return self.hits[self.current]
+        return None
+
     def next_hit(self) -> SearchHit | None:
         if not self.hits:
             return None

@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from PyQt6.QtCore import QPointF, QRectF, Qt
+from PyQt6.QtGui import QColor
 
 from ..session.ops import annot_op
 from .base import BaseTool
@@ -26,7 +27,13 @@ class ShapeTool(BaseTool):
         self.tab.message(f"{self.subtype}: drag to draw; Esc to stop")
 
     def _color(self) -> tuple[int, int, int]:
-        return (220, 50, 50)
+        qc = QColor(getattr(self.tab.settings, "pen_color", "#dc3232"))
+        if not qc.isValid():
+            return (220, 50, 50)
+        return (qc.red(), qc.green(), qc.blue())
+
+    def _width(self) -> float:
+        return max(0.5, min(16.0, float(getattr(self.tab.settings, "pen_width", 2.0) or 2.0)))
 
     def deactivate(self) -> None:
         if self.page is not None and 0 <= self.page < len(self.view.pages):
@@ -46,7 +53,13 @@ class ShapeTool(BaseTool):
             rect = [box.x(), box.y(), box.right(), box.bottom()]
             kind = "ellipse" if self.subtype == "Ellipse" else "rect"
         self.view.pages[self.page].set_preview(
-            shapes=[{"kind": kind, "rect": rect, "color": self._color(), "opacity": 0.22}]
+            shapes=[{
+                "kind": kind,
+                "rect": rect,
+                "color": self._color(),
+                "width": self._width(),
+                "opacity": 0.22,
+            }]
         )
 
     def mouse_press(self, page: int | None, point: QPointF | None, event: Any) -> bool:
@@ -82,7 +95,7 @@ class ShapeTool(BaseTool):
                 "p2": [end.x(), end.y()],
                 "arrow": self.arrow,
             }
-            self.tab.push_op(annot_op(page_index, "Line", color=list(self._color()), **data))
+            self.tab.push_op(annot_op(page_index, "Line", color=list(self._color()), width=self._width(), **data))
         else:
             box = QRectF(start, end).normalized()
             self.tab.push_op(
@@ -91,6 +104,7 @@ class ShapeTool(BaseTool):
                     self.subtype,
                     rect=[box.x(), box.y(), box.right(), box.bottom()],
                     color=list(self._color()),
+                    width=self._width(),
                     opacity=1.0,
                 )
             )

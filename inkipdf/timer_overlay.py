@@ -7,6 +7,8 @@ from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (QHBoxLayout, QInputDialog, QLabel, QPushButton,
                              QVBoxLayout, QWidget)
 
+from .ui_theme import active_theme
+
 
 class TimerOverlay(QWidget):
     finished = pyqtSignal()
@@ -19,11 +21,7 @@ class TimerOverlay(QWidget):
         self.running = False
         self.setObjectName("examTimer")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.setStyleSheet(
-            "#examTimer { background: rgba(28, 28, 34, 238); border: 1px solid #454552;"
-            " border-radius: 10px; } QLabel { color: #f2f2f6; font-size: 22px; }"
-            " QPushButton { padding: 3px 8px; }"
-        )
+        self.refresh_theme()
         self.setFixedWidth(230)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(10, 8, 10, 8)
@@ -45,11 +43,27 @@ class TimerOverlay(QWidget):
         buttons.addWidget(self.pause_button)
         buttons.addWidget(self.reset_button)
         buttons.addWidget(self.set_button)
+        self.close_button = QPushButton("✕", self)
+        self.close_button.setFixedWidth(26)
+        self.close_button.setToolTip("Hide timer (T shows it again)")
+        self.close_button.clicked.connect(self.hide)
+        buttons.addWidget(self.close_button)
         layout.addLayout(buttons)
         self._timer = QTimer(self)
         self._timer.setInterval(1000)
         self._timer.timeout.connect(self._tick)
         self._update()
+
+    def refresh_theme(self) -> None:
+        """Rebuild the panel colours from the active theme."""
+        theme = active_theme()
+        self.setStyleSheet(
+            f"#examTimer {{ background: {theme.timer_bg}; border: 1px solid {theme.timer_border};"
+            f" border-radius: 10px; }} QLabel {{ color: {theme.timer_text}; font-size: 22px; }}"
+            " QPushButton { padding: 3px 8px; }"
+        )
+        if hasattr(self, "label"):
+            self._update()
 
     def start(self) -> None:
         self.running = True
@@ -107,5 +121,5 @@ class TimerOverlay(QWidget):
         elif self.remaining <= 600:
             color = "#ffb347"
         else:
-            color = "#f2f2f6"
+            color = active_theme().timer_text
         self.label.setStyleSheet(f"color: {color};")

@@ -5,8 +5,9 @@ from __future__ import annotations
 from typing import Any
 
 from PyQt6.QtCore import QPointF, Qt
+from PyQt6.QtGui import QColor
 
-from ..viewer.selection import range_indices, word_index_at
+from ..viewer.selection import nearest_word_index, range_indices
 from .base import BaseTool
 
 MARK_COLORS = {
@@ -34,7 +35,9 @@ class TextMarkTool(BaseTool):
         if page is None or point is None or event.button() != Qt.MouseButton.LeftButton:
             return False
         words = self.view.words.get(page, [])
-        index = word_index_at(words, point.x(), point.y())
+        if not words and hasattr(self.tab, "ensure_page_data"):
+            self.tab.ensure_page_data(page)
+        index = nearest_word_index(words, point.x(), point.y(), max_dist=18.0)
         self.page = page
         self.anchor = index
         if index is not None:
@@ -42,13 +45,15 @@ class TextMarkTool(BaseTool):
         return True
 
     def mouse_move(self, page: int | None, point: QPointF | None, event: Any) -> bool:
-        if self.page is None or page != self.page or point is None or self.anchor is None:
+        if self.page is None or page != self.page or point is None:
             return False
         if not (event.buttons() & Qt.MouseButton.LeftButton):
             return False
         words = self.view.words.get(self.page, [])
-        index = word_index_at(words, point.x(), point.y())
+        index = nearest_word_index(words, point.x(), point.y())
         if index is not None:
+            if self.anchor is None:
+                self.anchor = index
             self.view.apply_selection(self.page, range_indices(words, self.anchor, index))
         return True
 
@@ -59,7 +64,12 @@ class TextMarkTool(BaseTool):
         self.page = None
         self.anchor = None
         if selection is not None and not selection.empty:
-            self.tab.add_text_mark(self.subtype, MARK_COLORS[self.subtype])
+            color = MARK_COLORS[self.subtype]
+            if self.subtype == "Highlight":
+                qc = QColor(getattr(self.tab.settings, "highlight_color", "#ffe028"))
+                if qc.isValid():
+                    color = (qc.red(), qc.green(), qc.blue())
+            self.tab.add_text_mark(self.subtype, color)
             self.view.clear_selection()
         return True
 

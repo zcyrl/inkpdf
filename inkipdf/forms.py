@@ -5,8 +5,8 @@ from __future__ import annotations
 from typing import Any
 
 from PyQt6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox,
-                             QFormLayout, QLabel, QLineEdit, QVBoxLayout,
-                             QWidget)
+                             QFormLayout, QLabel, QLineEdit, QScrollArea,
+                             QVBoxLayout, QWidget)
 
 
 class FormFillerDialog(QDialog):
@@ -17,7 +17,8 @@ class FormFillerDialog(QDialog):
         self.fields = fields
         self.widgets: dict[str, QWidget] = {}
         layout = QVBoxLayout(self)
-        form = QFormLayout()
+        container = QWidget(self)
+        form = QFormLayout(container)
         for field in fields:
             name = str(field.get("name") or "field")
             kind = str(field.get("type") or "Text")
@@ -35,9 +36,14 @@ class FormFillerDialog(QDialog):
                 widget = QLineEdit("" if value is None else str(value))
             self.widgets[name] = widget
             form.addRow(QLabel(f"{name}  ({kind})"), widget)
-        layout.addLayout(form)
         if not fields:
             layout.addWidget(QLabel("This page has no form fields."))
+        else:
+            scroll = QScrollArea(self)
+            scroll.setWidgetResizable(True)
+            scroll.setWidget(container)
+            scroll.setMaximumHeight(480)
+            layout.addWidget(scroll, 1)
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )

@@ -14,7 +14,7 @@ from PyQt6.QtWidgets import QApplication
 from .main_window import MainWindow
 from .pdf_thread import PdfWorker
 from .settings import Settings
-from .ui_theme import apply_dark
+from .ui_theme import all_theme_ids, apply_theme, get_theme
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -42,11 +42,17 @@ def main(argv: list[str] | None = None) -> int:
     app.setApplicationDisplayName("InkPDF")
     app.setOrganizationName("InkPDF")
     app.setDesktopFileName("inkpdf")
-    icon_path = Path(__file__).resolve().parent / "assets" / "icons" / "inkpdf.png"
-    if icon_path.exists():
-        app.setWindowIcon(QIcon(str(icon_path)))
+    icons_dir = Path(__file__).resolve().parent / "assets" / "icons"
+    svg_path = icons_dir / "inkpdf.svg"
+    png_path = icons_dir / "inkpdf.png"
+    if svg_path.exists():
+        app.setWindowIcon(QIcon(str(svg_path)))
+    elif png_path.exists():
+        app.setWindowIcon(QIcon(str(png_path)))
     settings = Settings.load()
-    apply_dark(app)
+    if settings.theme not in all_theme_ids():
+        settings.theme = "light-mocha"
+    apply_theme(app, get_theme(settings.theme))
 
     worker = PdfWorker()
     worker.start()
@@ -56,4 +62,8 @@ def main(argv: list[str] | None = None) -> int:
         window.open_path(path, password=args.password, page=args.page)
     if not args.files:
         window.flash("Open a PDF with Ctrl+O, or drop one on the window.")
-    return app.exec()
+    try:
+        return app.exec()
+    finally:
+        worker.stop()
+        worker.wait(3000)
