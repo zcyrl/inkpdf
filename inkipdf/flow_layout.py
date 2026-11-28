@@ -53,6 +53,8 @@ class FlowLayout(QLayout):
     def minimumSize(self) -> QSize:
         size = QSize()
         for item in self._items:
+            if item.isEmpty():
+                continue
             size = size.expandedTo(item.minimumSize())
         margins = self.contentsMargins()
         size += QSize(margins.left() + margins.right(), margins.top() + margins.bottom())
@@ -65,6 +67,8 @@ class FlowLayout(QLayout):
         x, y, line_height = effective.x(), effective.y(), 0
         spacing = self.spacing()
         for item in self._items:
+            if item.isEmpty():  # hidden widgets take no room (contextual groups)
+                continue
             hint = item.sizeHint()
             next_x = x + hint.width() + spacing
             if next_x - spacing > effective.right() + 1 and line_height > 0:

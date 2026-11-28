@@ -10,7 +10,7 @@ from typing import Any, Callable
 from PyQt6.QtCore import QEvent, QSize, Qt, QTimer
 from PyQt6.QtGui import (QAction, QActionGroup, QColor, QDesktopServices, QFont,
                          QIcon, QKeySequence)
-from PyQt6.QtWidgets import (QAbstractSpinBox, QApplication, QColorDialog, QComboBox,
+from PyQt6.QtWidgets import (QAbstractSpinBox, QApplication, QColorDialog, QComboBox, QFrame,
                              QDoubleSpinBox, QFileDialog, QHBoxLayout, QInputDialog,
                              QLabel, QLineEdit, QListWidget, QListWidgetItem,
                              QMainWindow, QMenu, QMessageBox, QPushButton,
@@ -235,11 +235,14 @@ class MainWindow(QMainWindow):
             self._welcome.setVisible(not has_tabs)
         self._layout_chrome()
 
-    def _action(self, text: str, shortcut: str | QKeySequence | None = None,
+    def _action(self, text: str, shortcut: str | QKeySequence | list[str] | None = None,
                 slot: Callable | None = None, checkable: bool = False) -> QAction:
         action = QAction(text, self)
         if shortcut:
-            action.setShortcut(shortcut if isinstance(shortcut, QKeySequence) else QKeySequence(shortcut))
+            if isinstance(shortcut, list):
+                action.setShortcuts([QKeySequence(item) for item in shortcut])
+            else:
+                action.setShortcut(shortcut if isinstance(shortcut, QKeySequence) else QKeySequence(shortcut))
             action.setShortcutContext(Qt.ShortcutContext.WindowShortcut)
             self.addAction(action)
         if slot is not None:
@@ -252,7 +255,7 @@ class MainWindow(QMainWindow):
         self.save_action = self._action("Save", "Ctrl+S", self.save_current)
         self.save_copy_action = self._action("Save a copy…", "Ctrl+Shift+S", self.save_copy_current)
         self.print_action = self._action("Print…", "Ctrl+P", self.print_current)
-        self.export_action = self._action("Export flattened PDF…", "Ctrl+E", self.save_copy_current)
+        self.export_action = self._action("Export flattened PDF…", "Ctrl+Shift+E", self.save_copy_current)
         self.export_png_action = self._action("Export pages as PNG…", None, self.export_png_current)
         self.export_answers_action = self._action("Export answers only…", None, self.export_answers_current)
         self.close_tab_action = self._action("Close tab", "Ctrl+W", self.close_current_tab)
@@ -279,7 +282,7 @@ class MainWindow(QMainWindow):
         self.back_action = self._action("Back", "Alt+Left", self.history_back)
         self.forward_action = self._action("Forward", "Alt+Right", self.history_forward)
 
-        self.zoom_in_action = self._action("Zoom in", "Ctrl++", self.zoom_in)
+        self.zoom_in_action = self._action("Zoom in", ["Ctrl+=", "Ctrl++"], self.zoom_in)
         self.zoom_out_action = self._action("Zoom out", "Ctrl+-", self.zoom_out)
         self.zoom_reset_action = self._action("Actual size", "Ctrl+0", self.zoom_reset)
         self.rotate_action = self._action("Rotate view clockwise", "Ctrl+Shift+R", self.rotate_view)
@@ -309,9 +312,9 @@ class MainWindow(QMainWindow):
         (self.invert_colors if self.settings.invert_colors else
          self.sepia_colors if self.settings.sepia else self.normal_colors).setChecked(True)
 
-        self.sidebar_action = self._action("Sidebar", "F9", self.toggle_sidebar, True)
+        self.sidebar_action = self._action("Sidebar", ["F9", "Ctrl+\\"], self.toggle_sidebar, True)
         self.sidebar_action.setChecked(self.settings.sidebar_visible)
-        self.debug_action = self._action("Debug overlay", "F12", self.toggle_debug, True)
+        self.debug_action = self._action("Show detected answer lines", ["Ctrl+Shift+L", "F12"], self.toggle_debug, True)
         self.fullscreen_action = self._action("Fullscreen", "F11", self.toggle_fullscreen, True)
         self.presentation_action = self._action("Presentation", "F5", self.toggle_presentation, True)
         self.exit_presentation_action = self._action("Exit presentation", "Escape", self.toggle_presentation)
@@ -319,7 +322,8 @@ class MainWindow(QMainWindow):
         self.settings_action = self._action("Settings…", None, self.show_settings)
         self.ruler_action = self._action("Reading ruler", None, self.toggle_ruler, True)
         self.ruler_action.setChecked(self.settings.reading_ruler)
-        self.shortcuts_action = self._action("Keyboard shortcuts", None, self.show_shortcuts)
+        self.shortcuts_action = self._action("Keyboard shortcuts", ["F1", "Ctrl+/"], self.show_shortcuts)
+        self.palette_action = self._action("Command palette…", ["Ctrl+K", "Ctrl+Shift+P"], self.show_palette)
         self.about_action = self._action("About InkPDF", None, self.show_about)
 
         self.tool_actions: dict[str, QAction] = {}
@@ -342,7 +346,7 @@ class MainWindow(QMainWindow):
         self.answers_action = self._action("Show written answers", None, self.toggle_answers, True)
         self.answers_action.setChecked(self.settings.show_answers)
         self.clear_answers_action = self._action("Clear my answers…", None, self.clear_answers)
-        self.timer_action = self._action("Exam timer…", "T", self.show_timer)
+        self.timer_action = self._action("Exam timer…", "Ctrl+T", self.show_timer)
         self.word_count_action = self._action("Word count…", None, self.show_word_count)
         self.snapshot_action = self._action("Snapshot region to clipboard", None, self.snapshot_region)
         self.freetext_action = self._action("Free text…", None, lambda: self.set_tool("freetext"))
@@ -465,6 +469,7 @@ class MainWindow(QMainWindow):
 
         help_menu = self.app_menu.addMenu("&Help")
         help_menu.addAction(self.settings_action)
+        help_menu.addAction(self.palette_action)
         help_menu.addAction(self.shortcuts_action)
         help_menu.addAction(self.about_action)
 
@@ -498,12 +503,12 @@ class MainWindow(QMainWindow):
         header.addWidget(left_spacer)
         self.doc_title = QLabel("InkPDF", self)
         self.doc_title.setObjectName("docTitle")
-        header.addWidget(self.doc_title)
+        self._title_action = header.addWidget(self.doc_title)
         right_spacer = QWidget(self)
         right_spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         header.addWidget(right_spacer)
 
-        header.addAction(self.find_action)
+        self._header_tail_action = header.addAction(self.find_action)
         theme_button = QToolButton(self)
         theme_button.setToolTip("Colour theme")
         theme_button.setIconSize(QSize(18, 18))
@@ -521,9 +526,17 @@ class MainWindow(QMainWindow):
         flow = FlowLayout(row, spacing=1)
         flow.setContentsMargins(6, 3, 6, 3)
         self.toolbar = row
+        # Tools live in one rounded "pill" centred in the header; the second
+        # row only appears with the writing-format controls (Write/Edit).
+        self.tool_pill = QFrame(self.header_bar)
+        self.tool_pill.setObjectName("toolPill")
+        pill_layout = QHBoxLayout(self.tool_pill)
+        pill_layout.setContentsMargins(4, 2, 4, 2)
+        pill_layout.setSpacing(1)
+        self._tool_pill_layout = pill_layout
         for name in ("scroll", "select", "highlight", "draw", "note", "write", "edit",
                      "eyedropper", "eraser"):
-            button = QToolButton(row)
+            button = QToolButton(self.tool_pill)
             button.setDefaultAction(self.tool_actions[name])
             button.setIconSize(QSize(18, 18))
             if name == "highlight":
@@ -558,10 +571,10 @@ class MainWindow(QMainWindow):
                     pen_menu.addAction(wlabel, lambda checked=False, w=pw: self._set_pen_width(w))
                 button.setMenu(pen_menu)
                 button.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
-            flow.addWidget(button)
-        flow.addWidget(self._bar_separator(row))
+            pill_layout.addWidget(button)
 
         # Direct Writing Font & Size Controls
+        format_start = flow.count()
         self.font_combo = QComboBox(self)
         self.font_combo.setMinimumWidth(128)
         self.font_combo.setMaximumWidth(156)
@@ -757,7 +770,12 @@ class MainWindow(QMainWindow):
         self.symbol_btn.setMenu(self._build_symbol_menu())
         self.symbol_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         flow.addWidget(self.symbol_btn)
-        flow.addWidget(self._bar_separator(row))
+        # The writing-format controls are contextual: they only appear while a
+        # text tool is active, so reading and marking get a calm toolbar.
+        self.format_widgets = [
+            flow.itemAt(index).widget() for index in range(format_start, flow.count())
+            if flow.itemAt(index) is not None and flow.itemAt(index).widget() is not None
+        ]
 
         self.shapes_button = QToolButton(self)
         self.shapes_button.setToolTip("Draw a line, arrow, rectangle or ellipse")
@@ -770,7 +788,8 @@ class MainWindow(QMainWindow):
             shapes_menu.addAction(label, lambda checked=False, t=tool_name: self.set_tool(t))
         self.shapes_button.setMenu(shapes_menu)
         self.shapes_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        flow.addWidget(self.shapes_button)
+        pill_layout.addWidget(self._bar_separator(self.tool_pill))
+        pill_layout.addWidget(self.shapes_button)
 
         self.stamp_button = QToolButton(self)
         self.stamp_button.setToolTip("Place a document stamp (Approved, Draft, Confidential…)")
@@ -783,7 +802,22 @@ class MainWindow(QMainWindow):
             stamp_menu.addAction(slabel, lambda checked=False, code=scode: self._select_stamp(code))
         self.stamp_button.setMenu(stamp_menu)
         self.stamp_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        flow.addWidget(self.stamp_button)
+        pill_layout.addWidget(self.stamp_button)
+        self.header_bar.insertWidget(self._title_action, self.tool_pill)
+        self._title_action.setVisible(False)  # the tab chip already names the file
+        # Study + command buttons on the right of the header.
+        for action in (self.timer_action, self.split_action, self.answers_action,
+                       self.palette_action):
+            self.header_bar.insertAction(self._header_tail_action, action)
+        self.header_bar.insertSeparator(self._header_tail_action)
+        icons.set_icon(self.timer_action, "timer")
+        icons.set_icon(self.split_action, "split")
+        icons.set_icon(self.answers_action, "eye")
+        icons.set_icon(self.palette_action, "command")
+        self.timer_action.setToolTip("Exam timer (Ctrl+T)")
+        self.split_action.setToolTip("Open the mark scheme side by side (Ctrl+Shift+M)")
+        self.answers_action.setToolTip("Show / hide my written answers")
+        self.palette_action.setToolTip("Command palette - search every action (Ctrl+K)")
 
         # Attach wrapping tools bar and oval tab strip inside the translucent top chrome.
         self._top_layout.addWidget(row)
@@ -1280,6 +1314,25 @@ class MainWindow(QMainWindow):
                 tab.request_lines(page)
                 tab.ensure_page_data(page)
 
+    FORMAT_TOOLS = {"write", "edit"}
+
+    def _update_context_bar(self) -> None:
+        tab = self.current_tab()
+        show = tab is not None and tab.tool_name in self.FORMAT_TOOLS
+        widgets = getattr(self, "format_widgets", [])
+        if not widgets or (widgets[0].isHidden() == (not show)
+                           and self.toolbar.isHidden() == (not show)):
+            return
+        for widget in widgets:
+            widget.setVisible(show)
+        self.toolbar.setVisible(show)
+        self.toolbar.updateGeometry()
+        layout = self.toolbar.layout()
+        if layout is not None:
+            layout.invalidate()
+        # Re-measure the glass chrome so the page area moves with the row.
+        self._layout_chrome()
+
     def set_tool(self, name: str) -> None:
         tab = self.current_tab()
         if tab is None:
@@ -1720,17 +1773,42 @@ class MainWindow(QMainWindow):
             self._check_mode(self.settings.page_mode)
 
     def show_shortcuts(self) -> None:
-        text = (
-            "W write   S select   H highlight   U underline   X strikeout\n"
-            "N note   D draw   E edit text   I eyedropper   G eraser   T exam timer\n"
-            "Ctrl+F find   Ctrl+G go to page   Ctrl+S save   Ctrl+E export\n"
-            "Ctrl+Shift+N insert page\n"
-            "Ctrl+Z undo   Ctrl+Shift+Z redo   Ctrl+Tab next tab\n"
-            "F5 presentation   F9 sidebar   F11 fullscreen   F12 debug overlay\n"
-            "Ctrl+scroll zoom   Ctrl+= / Ctrl+- zoom   Ctrl+0 actual size\n"
-            "Ctrl+1 fit width   Ctrl+2 fit page   Alt+Left/Right history"
-        )
-        QMessageBox.information(self, "Keyboard shortcuts", text)
+        from .shortcuts_dialog import ShortcutsDialog
+
+        ShortcutsDialog(self).exec()
+
+    def show_palette(self) -> None:
+        from .command_palette import CommandPalette
+
+        if getattr(self, "_palette", None) is None:
+            self._palette = CommandPalette(self)
+        self._palette.open()
+
+    def palette_groups(self) -> list[tuple[str, list[QAction]]]:
+        """Menu title -> leaf actions, for the palette and the cheat sheet."""
+        groups: list[tuple[str, list[QAction]]] = []
+
+        def walk(menu: QMenu, bucket: list[QAction]) -> None:
+            for action in menu.actions():
+                if action.menu() is not None:
+                    walk(action.menu(), bucket)
+                elif not action.isSeparator() and action.text():
+                    bucket.append(action)
+
+        for top in self.app_menu.actions():
+            if top.menu() is None:
+                continue
+            bucket: list[QAction] = []
+            walk(top.menu(), bucket)
+            groups.append((top.text().replace("&", ""), bucket))
+        tools = [action for action in self.tool_actions.values() if action not in
+                 {a for _t, acts in groups for a in acts}]
+        if tools:
+            groups.insert(0, ("Tools", tools))
+        return groups
+
+    def palette_actions(self) -> list[tuple[QAction, str]]:
+        return [(action, title) for title, actions in self.palette_groups() for action in actions]
 
     def show_about(self) -> None:
         QMessageBox.about(
@@ -1754,6 +1832,7 @@ class MainWindow(QMainWindow):
         self._schedule_blur_refresh()
 
     def _refresh_status(self) -> None:
+        self._update_context_bar()
         tab = self.current_tab()
         if tab is None:
             self.status_label.setText("No document")

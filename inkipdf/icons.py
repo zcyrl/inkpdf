@@ -374,6 +374,39 @@ def _draw(painter: QPainter, name: str, color: str) -> None:
         painter.drawPath(path)
         painter.drawLine(QPointF(2.8, 15.0), QPointF(15.2, 15.0))
 
+    elif name == "timer":
+        painter.drawEllipse(QPointF(9.0, 10.2), 6.0, 6.0)
+        painter.drawLine(QPointF(9.0, 10.2), QPointF(9.0, 6.8))
+        painter.drawLine(QPointF(9.0, 10.2), QPointF(11.2, 11.8))
+        painter.drawLine(QPointF(7.0, 2.2), QPointF(11.0, 2.2))
+        painter.drawLine(QPointF(14.2, 4.6), QPointF(15.4, 3.4))
+
+    elif name == "split":
+        painter.drawRoundedRect(QRectF(2.0, 3.0, 14.0, 12.0), 2.0, 2.0)
+        painter.drawLine(QPointF(9.0, 3.0), QPointF(9.0, 15.0))
+        for y in (6.5, 9.0, 11.5):
+            painter.drawLine(QPointF(4.2, y), QPointF(7.0, y))
+            painter.drawLine(QPointF(11.0, y), QPointF(13.8, y))
+
+    elif name in ("eye", "eye_off"):
+        path = QPainterPath()
+        path.moveTo(1.8, 9.0)
+        path.cubicTo(4.5, 4.2, 13.5, 4.2, 16.2, 9.0)
+        path.cubicTo(13.5, 13.8, 4.5, 13.8, 1.8, 9.0)
+        painter.drawPath(path)
+        painter.drawEllipse(QPointF(9.0, 9.0), 2.2, 2.2)
+        if name == "eye_off":
+            painter.drawLine(QPointF(3.0, 3.0), QPointF(15.0, 15.0))
+
+    elif name == "command":
+        path = QPainterPath()
+        path.addEllipse(QPointF(5.5, 5.5), 2.2, 2.2)
+        path.addEllipse(QPointF(12.5, 5.5), 2.2, 2.2)
+        path.addEllipse(QPointF(5.5, 12.5), 2.2, 2.2)
+        path.addEllipse(QPointF(12.5, 12.5), 2.2, 2.2)
+        painter.drawPath(path)
+        painter.drawRect(QRectF(5.5, 5.5, 7.0, 7.0))
+
 
 def icon(name: str, color: str | None = None, size: int = _SIZE) -> QIcon:
     theme = active_theme()

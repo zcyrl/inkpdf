@@ -150,19 +150,23 @@ dark notes page with an embedded subset font, and a rotated page).
 | Key | Action |
 | --- | --- |
 | W / S / H / U / X / N / D / E / I / G | write, select, highlight, underline, strikeout, note, draw, edit text, eyedropper, eraser |
-| T | exam timer |
+| Ctrl+T | exam timer |
+| Ctrl+K | command palette (search every action, a page number or a recent file) |
+| F1 | keyboard cheat sheet (built from the live shortcuts) |
+| ← / → | previous / next page |
 | Ctrl+F / Ctrl+G | find / go to page |
 | Ctrl+Shift+N | insert blank page |
-| Ctrl+S / Ctrl+E | save / export a flattened copy |
+| Ctrl+S / Ctrl+Shift+E | save / export a flattened copy |
 | Ctrl+P | print |
 | Ctrl+Z / Ctrl+Shift+Z | undo / redo |
 | Ctrl+O / Ctrl+W / Ctrl+Q | open / close tab / quit |
 | Ctrl+Tab | next tab |
 | Ctrl+1 / Ctrl+2 / Ctrl+0 | fit width / fit page / actual size |
 | Ctrl+scroll or Ctrl++/− | zoom |
-| F5 / F11 / F9 / F12 | presentation / fullscreen / sidebar / debug overlay |
+| F5 / F11 / F9 | presentation / fullscreen / sidebar |
+| Ctrl+Shift+L or F12 | show detected answer lines |
 | Alt+1..4 | ink presets while writing |
-| Ctrl+Plus/Minus | handwriting size while writing |
+| Ctrl+[ / Ctrl+] | handwriting size while writing (Ctrl+= / Ctrl+- always zoom) |
 | Alt+Left/Right | page history |
 
 ## Session model

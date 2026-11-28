@@ -1299,9 +1299,9 @@ class PdfView(QGraphicsView):
             self.scroll_pages(120)
         elif key == Qt.Key.Key_Up or (vim and key == Qt.Key.Key_K):
             self.scroll_pages(-120)
-        elif key == Qt.Key.Key_Right and self.mode == "single" and self.horizontalScrollBar().maximum() == 0:
+        elif key == Qt.Key.Key_Right and self.horizontalScrollBar().maximum() == 0:
             self.next_page()
-        elif key == Qt.Key.Key_Left and self.mode == "single" and self.horizontalScrollBar().maximum() == 0:
+        elif key == Qt.Key.Key_Left and self.horizontalScrollBar().maximum() == 0:
             self.previous_page()
         elif key == Qt.Key.Key_PageDown:
             if self.mode == "single":
@@ -1377,6 +1377,20 @@ class PdfView(QGraphicsView):
         painter.save()
         painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
         painter.fillRect(rect, parse_color_rgba(active_theme().canvas))
+        # Soft layered shadow lifts each page off the translucent canvas.
+        painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setPen(Qt.PenStyle.NoPen)
+        for item in self.pages:
+            if not item.isVisible():
+                continue
+            box = item.sceneBoundingRect()
+            if not box.adjusted(-14, -14, 14, 18).intersects(rect):
+                continue
+            for spread, alpha in ((10, 9), (6, 16), (3, 26), (1, 40)):
+                painter.setBrush(QColor(0, 0, 0, alpha))
+                painter.drawRoundedRect(box.adjusted(-spread, -spread + 2, spread, spread + 3),
+                                        spread + 1, spread + 1)
         painter.restore()
 
     @_guarded

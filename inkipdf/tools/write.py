@@ -1054,10 +1054,10 @@ class WriteTool(BaseTool):
         if ctrl and key == Qt.Key.Key_Y:
             self.redo_text()
             return True
-        if ctrl and key in (Qt.Key.Key_Plus, Qt.Key.Key_Equal):
+        if ctrl and key == Qt.Key.Key_BracketRight:  # Ctrl+= stays zoom
             self._change_size(1.0)
             return True
-        if ctrl and key == Qt.Key.Key_Minus:
+        if ctrl and key == Qt.Key.Key_BracketLeft:
             self._change_size(-1.0)
             return True
         if ctrl and key == Qt.Key.Key_A:
