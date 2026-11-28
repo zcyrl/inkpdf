@@ -555,15 +555,11 @@ class WriteTool(BaseTool):
             return 595.0
 
     def _nearest(self, x: float, y: float) -> dict[str, Any] | None:
-        best: dict[str, Any] | None = None
-        best_distance = 15.0
-        for line in self.answer_lines:
-            if not (float(line["x0"]) - 8 <= x <= float(line["x1"]) + 8):
-                continue
-            distance = abs(float(line["y"]) - y)
-            if distance < best_distance:
-                best = line
-                best_distance = distance
+        from ..analysis.lines import snap_line
+
+        # People click in the writing space *above* a rule as often as on it:
+        # prefer the rule just below the click, up to about one pitch away.
+        best = snap_line(self.answer_lines, x, y)
         if best is not None:
             return best
         # Second pass: a slightly sloppy click near a ruled line should still
@@ -1018,12 +1014,23 @@ class WriteTool(BaseTool):
                     self._pending = None
                     self.tab.set_tool_name("select")
                     return True
-                text = event.text()
-                if text and text.isprintable():
-                    self._pending_text += text
-                    return True
+                mods = event.modifiers()
+                chord = bool(mods & (Qt.KeyboardModifier.ControlModifier
+                                     | Qt.KeyboardModifier.AltModifier))
                 if event.key() == Qt.Key.Key_Backspace:
-                    self._pending_text = self._pending_text[:-1]
+                    if mods & Qt.KeyboardModifier.ControlModifier:
+                        trimmed = self._pending_text.rstrip()
+                        cut = max(trimmed.rfind(" "), trimmed.rfind("\n")) + 1
+                        self._pending_text = trimmed[:cut]
+                    else:
+                        self._pending_text = self._pending_text[:-1]
+                    return True
+                if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and not chord:
+                    self._pending_text += "\n"
+                    return True
+                text = event.text()
+                if text and text.isprintable() and not chord:
+                    self._pending_text += text
                     return True
                 return True  # swallow everything else while starting up
             if event.key() == Qt.Key.Key_Escape:

@@ -141,6 +141,7 @@ class DocumentTab(QWidget):
     # -- wiring ----------------------------------------------------------
     def _connect(self) -> None:
         self.view.render_requested.connect(self._request_render)
+        self.view.wanted_changed.connect(lambda pages: self.worker.set_wanted(self.doc_id, pages))
         self.view.tile_render_requested.connect(self._request_tile_render)
         self.view.page_changed.connect(self._page_changed)
         self.view.zoom_changed.connect(self._zoom_changed)
@@ -266,6 +267,10 @@ class DocumentTab(QWidget):
             return
         QMessageBox.critical(self, "Could not open PDF", str(payload.get("message", "Unknown error")))
         self.close_requested.emit(self)
+
+    def _on_render_dropped(self, payload: dict[str, Any]) -> None:
+        self.view.on_render_dropped(int(payload["page"]), str(payload.get("quality", "sharp")),
+                                    float(payload.get("scale", 1.0)))
 
     def _on_rendered(self, payload: dict[str, Any]) -> None:
         if int(payload.get("gen", 0)) < self.view.generation:

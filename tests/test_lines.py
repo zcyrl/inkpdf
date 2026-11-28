@@ -116,3 +116,38 @@ def test_scanned_page_finds_raster_answer_lines() -> None:
             assert line.pitch > 0.0
     finally:
         doc.close()
+
+
+def test_snap_line_prefers_the_line_below_a_click() -> None:
+    """Clicking in the writing space above a line selects that line."""
+    from inkipdf.analysis.lines import snap_line
+
+    lines = [
+        {"x0": 50.0, "x1": 500.0, "y": 100.0, "pitch": 22.0, "block_id": 0},
+        {"x0": 50.0, "x1": 500.0, "y": 122.0, "pitch": 22.0, "block_id": 0},
+        {"x0": 50.0, "x1": 500.0, "y": 144.0, "pitch": 22.0, "block_id": 0},
+    ]
+    # 15 pt above the second line (well inside its writing space).
+    assert snap_line(lines, 200, 107)["y"] == 122.0
+    # Just under a line still means that line.
+    assert snap_line(lines, 200, 103)["y"] == 100.0
+    # Far below the block, or outside it horizontally: free placement.
+    assert snap_line(lines, 200, 175) is None
+    assert snap_line(lines, 600, 120) is None
+
+
+def test_dotted_line_after_a_label_starts_after_the_label() -> None:
+    """'rate = ........' must give a line that starts at the dots, not at the label."""
+    doc = pymupdf.open()
+    page = doc.new_page(width=595, height=842)
+    page.insert_text((72, 200), "rate of reaction = " + "." * 60, fontsize=11)
+    page.insert_text((72, 260), "." * 90, fontsize=11)
+    page.insert_text((72, 284), "." * 90, fontsize=11)
+    try:
+        lines = detect_answer_lines(page, page_number=0)
+        labelled = [ln for ln in lines if abs(ln.y - 200) < 2]
+        assert len(labelled) == 1
+        label_width = pymupdf.get_text_length("rate of reaction = ", fontsize=11)
+        assert labelled[0].x0 >= 72 + label_width - 2
+    finally:
+        doc.close()

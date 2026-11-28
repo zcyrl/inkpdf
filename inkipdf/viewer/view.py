@@ -34,6 +34,7 @@ class PdfView(QGraphicsView):
     selection_changed = pyqtSignal()
     cursor_page_changed = pyqtSignal(int)
     view_changed = pyqtSignal()
+    wanted_changed = pyqtSignal(object)  # set[int]: pages worth rendering now
 
     GAP = 18.0
     MARGIN = 24.0
@@ -73,7 +74,13 @@ class PdfView(QGraphicsView):
         self.bottom_inset = 0.0
         self.setAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
         self.setRenderHints(QPainter.RenderHint.Antialiasing)
-        self.setViewportUpdateMode(QGraphicsView.ViewportUpdateMode.BoundingRectViewportUpdate)
+        # Full viewport updates turn off QGraphicsView's scroll blitting.  With
+        # fractional display scaling (125 %/150 % on Wayland) the blitted strip
+        # lands on half pixels and leaves thin dark seams across the page -
+        # the "random black lines".  Page images are native RGB32, so a full
+        # repaint is cheap.
+        self.setViewportUpdateMode(QGraphicsView.ViewportUpdateMode.FullViewportUpdate)
+        self.setOptimizationFlag(QGraphicsView.OptimizationFlag.DontAdjustForAntialiasing, True)
         self.setTransformationAnchor(QGraphicsView.ViewportAnchor.NoAnchor)
         self.setResizeAnchor(QGraphicsView.ViewportAnchor.NoAnchor)
         self.setDragMode(QGraphicsView.DragMode.NoDrag)
@@ -325,7 +332,7 @@ class PdfView(QGraphicsView):
             x = row_x
             for item_index in row:
                 item = self.pages[item_index]
-                item.setPos(x, y)
+                item.setPos(round(x), round(y))  # whole pixels: crisp edges
                 x += item.page_width * self.zoom + self.GAP
             y += row_height + self.GAP
         width = scene_width + self.MARGIN * 2
@@ -649,6 +656,7 @@ class PdfView(QGraphicsView):
         for index in visible:
             wanted.update(range(max(0, index - 1), min(len(self.pages), index + 2)))
         self._visible = wanted
+        self.wanted_changed.emit(set(wanted))
         dpr = self._dpr()
         for index in sorted(wanted):
             item = self.pages[index]
@@ -727,6 +735,11 @@ class PdfView(QGraphicsView):
                     self._request_deep_tile(index)
 
     @_guarded
+    def on_render_dropped(self, page: int, quality: str, scale: float) -> None:
+        self._pending.pop((page, quality, round(scale, 3)), None)
+        if quality == "tile":
+            self._tile_pending.pop(page, None)
+
     def on_render(
         self,
         page: int,
@@ -1244,6 +1257,29 @@ class PdfView(QGraphicsView):
         return True
 
     @_guarded
+    def event(self, event: QEvent) -> bool:
+        # While text is being typed onto the page, plain keys and editing
+        # chords belong to the text - never to a window shortcut (W, H, 1-4,
+        # Ctrl+Z...), even if an action's enabled state is momentarily stale.
+        if event.type() == QEvent.Type.ShortcutOverride and self.tool is not None:
+            tab = getattr(self.tool, "tab", None)
+            typing = bool(tab is not None and hasattr(tab, "is_typing") and tab.is_typing())
+            if typing or getattr(self.tool, "_pending", None) is not None and \
+                    getattr(self.tool, "name", "") == "write":
+                mods = event.modifiers()
+                ctrl = bool(mods & Qt.KeyboardModifier.ControlModifier)
+                alt = bool(mods & Qt.KeyboardModifier.AltModifier)
+                editing = {Qt.Key.Key_Z, Qt.Key.Key_Y, Qt.Key.Key_A, Qt.Key.Key_C,
+                           Qt.Key.Key_X, Qt.Key.Key_V, Qt.Key.Key_B, Qt.Key.Key_I,
+                           Qt.Key.Key_U, Qt.Key.Key_Backspace, Qt.Key.Key_Delete,
+                           Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Home,
+                           Qt.Key.Key_End}
+                function_key = Qt.Key.Key_F1 <= event.key() <= Qt.Key.Key_F35
+                if not function_key and ((not ctrl and not alt) or (ctrl and event.key() in editing)):
+                    event.accept()
+                    return True
+        return super().event(event)
+
     def keyPressEvent(self, event: QKeyEvent) -> None:
         if self.tool is not None and self.tool.key_press(event):
             event.accept()

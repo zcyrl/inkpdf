@@ -49,9 +49,43 @@ class DocState:
     encrypted: bool = False
     base_page_count: int = 0
     grid_pages: dict[int, str] = field(default_factory=dict)
+    # Answer lines are detected on a pristine copy of the base PDF, so the
+    # user's own writing can never hide (or fake) a line, and results can be
+    # cached forever.  Only valid while no page was inserted/deleted/rotated.
+    structural: bool = False
+    analysis_doc: pymupdf.Document | None = None
+    line_cache: dict[int, tuple[list[Any], list[Any]]] = field(default_factory=dict)
 
     def page(self, index: int) -> pymupdf.Page:
         return self.doc[index]
+
+    def analysis_page(self, index: int) -> pymupdf.Page | None:
+        if self.structural:
+            return None
+        if self.analysis_doc is None:
+            try:
+                doc = pymupdf.open(stream=self.base_bytes, filetype="pdf")
+                if doc.needs_pass and self.password:
+                    doc.authenticate(self.password)
+            except Exception:
+                return None
+            if doc.page_count != self.doc.page_count:
+                doc.close()
+                return None
+            self.analysis_doc = doc
+        return self.analysis_doc[index]
+
+    def note_ops(self, ops: list[dict[str, Any]]) -> None:
+        self.structural = any(str(op.get("kind", "")).startswith("page_") for op in ops)
+
+    def close(self) -> None:
+        for document in (self.doc, self.analysis_doc):
+            if document is None:
+                continue
+            try:
+                document.close()
+            except Exception:
+                pass
 
 
 def _normalized_rect(page: pymupdf.Page, rect: pymupdf.Rect) -> tuple[float, float, float, float]:
@@ -76,22 +110,28 @@ def _effective_ops(ops: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _qimage(pix: pymupdf.Pixmap, color_mode: str) -> QImage:
+    """Convert a pixmap straight into the raster engine's native RGB32.
+
+    RGB888 images are converted again on *every* paint, which made scrolling
+    and caret blinking expensive at high zoom.  Converting once here, on the
+    worker thread, keeps the GUI thread's repaints cheap.
+    """
     width, height, stride = pix.width, pix.height, pix.stride
-    if color_mode == "normal" or stride < width * 3:
-        return QImage(pix.samples, width, height, stride, QImage.Format.Format_RGB888).copy()
-    raw = np.frombuffer(pix.samples, dtype=np.uint8)
-    rgb = raw.reshape(height, stride)[:, : width * 3].reshape(height, width, 3)
-    if color_mode == "invert":
-        out = np.ascontiguousarray(255 - rgb)
-    elif color_mode == "sepia":
+    if color_mode == "sepia" and stride >= width * 3:
+        raw = np.frombuffer(pix.samples_mv, dtype=np.uint8)
+        rgb = raw.reshape(height, stride)[:, : width * 3].reshape(height, width, 3)
         sepia = np.array(
             [[0.393, 0.769, 0.189], [0.349, 0.686, 0.168], [0.272, 0.534, 0.131]],
             dtype=np.float32,
         )
         out = np.ascontiguousarray(np.clip(rgb.astype(np.float32) @ sepia.T, 0, 255).astype(np.uint8))
-    else:
-        return QImage(pix.samples, width, height, stride, QImage.Format.Format_RGB888).copy()
-    return QImage(out.data, width, height, width * 3, QImage.Format.Format_RGB888).copy()
+        image = QImage(out.data, width, height, width * 3, QImage.Format.Format_RGB888)
+        return image.convertToFormat(QImage.Format.Format_RGB32)
+    image = QImage(pix.samples_mv, width, height, stride, QImage.Format.Format_RGB888)
+    image = image.convertToFormat(QImage.Format.Format_RGB32)
+    if color_mode == "invert":
+        image.invertPixels()
+    return image
 
 
 class PdfWorker(QThread):
@@ -105,6 +145,10 @@ class PdfWorker(QThread):
         self._docs: dict[str, DocState] = {}
         self._gen: dict[str, int] = {}
         self._search_token: dict[str, int] = {}
+        # Pages each document needs right now (visible +- prefetch).  The GUI
+        # swaps the whole frozenset atomically; renders for pages that have
+        # scrolled away are dropped instead of blocking the queue.
+        self._wanted: dict[str, frozenset[int]] = {}
         self._question_token: dict[str, int] = {}
         self._handlers: dict[str, Callable[[dict[str, Any]], None]] = {
             "open_document": self._open_document,
@@ -148,6 +192,9 @@ class PdfWorker(QThread):
         priority = int(prio) if prio is not None else self._priority(kind)
         self._queue.put((priority, next(self._seq), kind, payload))
         return token
+
+    def set_wanted(self, doc_id: str, pages: set[int]) -> None:
+        self._wanted[doc_id] = frozenset(pages)
 
     @staticmethod
     def _priority(kind: str) -> int:
@@ -287,6 +334,7 @@ class PdfWorker(QThread):
         ]
         state.toc = doc.get_toc(simple=True) or []
         state.grid_pages = pdf_ops.grid_page_map(ops, base_page_count)
+        state.note_ops(ops)
         pages = state.pages
         toc = state.toc
         self.result.emit(
@@ -305,11 +353,9 @@ class PdfWorker(QThread):
 
     def _close_document(self, payload: dict[str, Any]) -> None:
         state = self._docs.pop(str(payload["doc_id"]), None)
+        self._wanted.pop(str(payload["doc_id"]), None)
         if state is not None:
-            try:
-                state.doc.close()
-            except Exception:
-                pass
+            state.close()
 
     def _render(self, payload: dict[str, Any]) -> None:
         state = self._state(payload)
@@ -318,6 +364,13 @@ class PdfWorker(QThread):
             return
         page_index = int(payload["page"])
         if not (0 <= page_index < state.doc.page_count):
+            return
+        wanted = self._wanted.get(state.doc_id)
+        if wanted is not None and page_index not in wanted:
+            self.result.emit("render_dropped", {
+                "doc_id": state.doc_id, "page": page_index,
+                "quality": "tile" if payload.get("clip") else quality,
+                "scale": float(payload.get("scale", 1.0))})
             return
         page = state.page(page_index)
         dpr = float(payload.get("dpr", 1.0))
@@ -564,11 +617,25 @@ class PdfWorker(QThread):
             {"doc_id": state.doc_id, "token": token, "count": total},
         )
 
-    def _analyze_lines(self, state: DocState, index: int) -> list[Any]:
+    def _analyze_blocks(self, state: DocState, index: int) -> tuple[list[Any], list[Any]]:
+        """Detect (lines, blocks), on the pristine base page whenever possible."""
         from .analysis import lines as lines_module
 
+        pristine = state.analysis_page(index)
+        if pristine is not None and index in state.line_cache:
+            return state.line_cache[index]
+        page = pristine if pristine is not None else state.page(index)
+        try:
+            result = lines_module.detect_answer_blocks(page, index)
+        except Exception:
+            result = ([], [])
+        if pristine is not None:
+            state.line_cache[index] = result
+        return result
+
+    def _analyze_lines(self, state: DocState, index: int) -> list[Any]:
         page = state.page(index)
-        lines = lines_module.detect_answer_lines(page, index)
+        lines = self._analyze_blocks(state, index)[0]
         if page.rotation:
             converted = []
             for line in lines:
@@ -633,10 +700,7 @@ class PdfWorker(QThread):
                 return
             if index in state.grid_pages:
                 continue
-            try:
-                _lines, blocks = lines_module.detect_answer_blocks(state.page(index), index)
-            except Exception:
-                blocks = []
+            _lines, blocks = self._analyze_blocks(state, index)
             for block in sorted(blocks, key=lambda item: min(line.y for line in item.lines)):
                 counter += 1
                 entries.append(
@@ -796,6 +860,8 @@ class PdfWorker(QThread):
         state = self._state(payload)
         op = payload["op"]
         pdf_ops.apply_operation(state.doc, op, state.annot_map)
+        if str(op.get("kind", "")).startswith("page_"):
+            state.structural = True
         self.result.emit(
             "op_applied",
             {"doc_id": state.doc_id, "op_id": op["id"], "page": int(op["page"]),
@@ -822,6 +888,7 @@ class PdfWorker(QThread):
         ]
         state.toc = doc.get_toc(simple=True) or []
         state.grid_pages = pdf_ops.grid_page_map(ops, state.base_page_count)
+        state.note_ops(ops)
         old = state.doc
         state.doc = doc
         try:

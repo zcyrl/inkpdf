@@ -128,11 +128,57 @@ def _is_line_text(text: str) -> bool:
     return False
 
 
+def _char_runs(chars: list[dict]) -> list[tuple[float, float, float]]:
+    """Split a span's characters into runs made of line characters.
+
+    A span such as ``"variable ............"`` yields only the dotted run, so
+    typing starts after the printed label instead of on top of it.
+    """
+    runs: list[tuple[float, float, float]] = []
+    start: int | None = None
+    count = 0
+    last_line_char = -1
+
+    def flush(end: int) -> None:
+        if start is None or count < 8:
+            return
+        first = chars[start]
+        last = chars[end]
+        x0 = float(min(first["bbox"][0], first["bbox"][2]))
+        x1 = float(max(last["bbox"][0], last["bbox"][2]))
+        origin = first.get("origin")
+        if origin and len(origin) >= 2:
+            y = float(origin[1])
+        else:
+            y = float(max(first["bbox"][1], first["bbox"][3]))
+        if x1 - x0 > 0.05:
+            runs.append((x0, x1, y))
+
+    for index, char in enumerate(chars):
+        ch = str(char.get("c", ""))
+        if ch in _LINE_CHARS:
+            if start is None:
+                start = index
+                count = 0
+            count += 1
+            last_line_char = index
+        elif ch.isspace() and start is not None:
+            continue
+        else:
+            if start is not None:
+                flush(last_line_char)
+            start = None
+            count = 0
+    if start is not None:
+        flush(last_line_char)
+    return runs
+
+
 def _extract_text_segments(page: pymupdf.Page) -> list[tuple[float, float, float]]:
     """Extract horizontal segments from dotted/underscored/dashed text spans."""
     segments: list[tuple[float, float, float]] = []
     try:
-        text_dict = page.get_text("dict")
+        text_dict = page.get_text("rawdict", flags=pymupdf.TEXTFLAGS_TEXT)
     except Exception:
         return segments
 
@@ -140,22 +186,15 @@ def _extract_text_segments(page: pymupdf.Page) -> list[tuple[float, float, float
         if block.get("type", 0) != 0:
             continue
         for line in block.get("lines", []):
+            direction = line.get("dir") or (1.0, 0.0)
+            if abs(float(direction[1])) > 0.1:
+                continue
             for span in line.get("spans", []):
-                text = str(span.get("text", ""))
-                if not _is_line_text(text):
+                chars = span.get("chars") or []
+                text = "".join(str(c.get("c", "")) for c in chars)
+                if not chars or sum(1 for ch in text if ch in _LINE_CHARS) < 8:
                     continue
-                bbox = span.get("bbox")
-                if not bbox or len(bbox) < 4:
-                    continue
-                x0 = float(min(bbox[0], bbox[2]))
-                x1 = float(max(bbox[0], bbox[2]))
-                origin = span.get("origin")
-                if origin and len(origin) >= 2 and bbox[1] <= float(origin[1]) <= bbox[3] + 2.0:
-                    y = float(origin[1])
-                else:
-                    y = float(bbox[3])
-                if x1 - x0 > 0.05:
-                    segments.append((x0, x1, y))
+                segments.extend(_char_runs(chars))
     return segments
 
 
@@ -188,57 +227,145 @@ def _extract_raster_segments(page: pymupdf.Page) -> list[tuple[float, float, flo
     if stride < width * 3:
         return []
     rgb = raw.reshape(height, stride)[:, : width * 3].reshape(height, width, 3)
-    gray = rgb.astype(np.float32).mean(axis=2)
-    sample = gray[:: max(1, height // 80), :: max(1, width // 80)]
-    background = float(np.median(sample))
+    r = rgb[:, :, 0]
+    g = rgb[:, :, 1]
+    b = rgb[:, :, 2]
+    gray3 = r.astype(np.int16) + g + b          # 0..765, avoids float work
+    sample = gray3[:: max(1, height // 80), :: max(1, width // 80)]
+    background = float(np.median(sample)) / 3.0
+    # Answer rules are neutral ink.  Coloured pixels (translucent blue/red
+    # watermarks crossing the lines, highlighter) must not join the rule.
+    chroma = (np.maximum(np.maximum(r, g), b).astype(np.int16)
+              - np.minimum(np.minimum(r, g), b))
     if background >= 100.0:
         threshold = min(205.0, background - 42.0)
+        dark = (gray3 < int(threshold * 3)) & (chroma < 40)
     else:
+        # Light rules on a dark page.
         threshold = min(235.0, background + 55.0)
-    dark = gray < threshold
+        dark = (gray3 > int(threshold * 3)) & (chroma < 40)
     scale = 72.0 / dpi
-    min_span = max(80, int(width * 0.16))
-    gap_px = max(6, int(round(6.0 * dpi / 72.0)))
+    # Short answer lines ("x = ........ cm") are ~50 pt; anything shorter
+    # than that is a dash, a tick or text noise.
+    min_span = max(int(round(48.0 * dpi / 72.0)), int(width * 0.07))
+    gap_px = max(6, int(round(5.0 * dpi / 72.0)))
+
+    # A rule (solid, dashed or dotted) is a *thin* horizontal structure:
+    # paper is clear a few pixels above and below it in the same column.
+    # Letters fail this test (their strokes continue above/below), so a
+    # label printed on the same baseline - "rate of reaction = ......" -
+    # does not hide the dots next to it.
+    off0 = max(2, int(round(1.5 * dpi / 72.0)))   # allows rules up to ~1.5 pt thick
+    off1 = max(off0 + 2, int(round(4.2 * dpi / 72.0)))
+    counts = np.zeros((height + 1, width), dtype=np.int32)
+    np.cumsum(dark, axis=0, out=counts[1:])
+
+    def band(lo: np.ndarray, hi: np.ndarray) -> np.ndarray:
+        lo = np.clip(lo, 0, height)
+        hi = np.clip(hi, 0, height)
+        return counts[hi] - counts[lo]
+
+    rows = np.arange(height)
+    above = band(rows - off1, rows - off0 + 1)
+    below = band(rows + off0, rows + off1 + 1)
+    thin = dark & (above == 0) & (below == 0)
+
     candidates: list[tuple[int, int, int]] = []
-    row_counts = dark.sum(axis=1)
-    for y in np.flatnonzero(row_counts >= 10):
-        xs = np.flatnonzero(dark[y])
-        if xs.size < 2:
-            continue
+    row_counts = thin.sum(axis=1)
+    for y in np.flatnonzero(row_counts >= 8):
+        xs = np.flatnonzero(thin[y])
         breaks = np.flatnonzero(np.diff(xs) > gap_px)
         starts = np.concatenate(([0], breaks + 1))
         ends = np.concatenate((breaks, [xs.size - 1]))
-        best_x0 = best_x1 = 0
-        best_len = 0
         for left, right in zip(starts, ends):
             x0 = int(xs[left])
             x1 = int(xs[right])
             length = x1 - x0
-            if length > best_len:
-                best_len = length
-                best_x0, best_x1 = x0, x1
-        if best_len >= min_span:
-            candidates.append((int(y), best_x0, best_x1))
+            if length < min_span:
+                continue
+            density = (right - left + 1) / max(1, length + 1)
+            if density < 0.18:
+                continue
+            candidates.append((int(y), x0, x1))
     if not candidates:
         return []
+    candidates.sort()
     groups: list[list[tuple[int, int, int]]] = []
     for item in candidates:
-        if groups and item[0] - groups[-1][-1][0] <= 3:
-            groups[-1].append(item)
-        else:
+        placed = False
+        for group in groups[-4:]:
+            last = group[-1]
+            if item[0] - last[0] <= 3 and min(item[2], last[2]) - max(item[1], last[1]) > 0:
+                group.append(item)
+                placed = True
+                break
+        if not placed:
             groups.append([item])
     segments: list[tuple[float, float, float]] = []
     for group in groups:
-        # Text runs are >6 pixels tall at 150 dpi; a rule is 1-3 pixels.
-        if len(group) > 6:
-            continue
         best = max(group, key=lambda item: item[2] - item[1])
         x0, x1 = best[1], best[2]
-        if x1 - x0 < max(min_span, width * 0.20):
+        y_top, y_bottom = group[0][0], group[-1][0]
+        trimmed = _clear_stretch(dark, x0, x1, y_top, y_bottom, dpi)
+        if trimmed is None:
             continue
-        y = (group[0][0] + group[-1][0]) / 2.0
+        x0, x1 = trimmed
+        if x1 - x0 < min_span:
+            continue
+        y = (y_top + y_bottom) / 2.0
         segments.append((x0 * scale, x1 * scale, y * scale))
     return segments
+
+
+def _clear_stretch(dark: np.ndarray, x0: int, x1: int, y_top: int, y_bottom: int,
+                   dpi: float) -> tuple[int, int] | None:
+    """Return the part of a dark run that has clear paper directly above it.
+
+    A printed answer rule has empty paper above it; a row of text (or a
+    label such as "variable" printed on the line) does not.  Columns with
+    ink in a band just above the run are "blocked"; the longest stretch of
+    unblocked columns (tolerating small specks) is the real line.
+    """
+    px = dpi / 72.0
+    band_top = max(0, int(y_top - 7.5 * px))
+    band_bottom = max(0, int(y_top - 1.5 * px))
+    if band_bottom <= band_top:
+        return (x0, x1)
+    band = dark[band_top:band_bottom, x0:x1 + 1]
+    if band.size == 0:
+        return (x0, x1)
+    blocked = band.any(axis=0)
+    # Tolerate isolated specks (dots of an "i", scan noise) up to ~1.5 pt.
+    tolerance = max(2, int(round(1.5 * px)))
+    best = (0, -1)
+    run_start: int | None = None
+    blocked_run = 0
+    last_clear = -1
+    for idx, value in enumerate(blocked):
+        if not value:
+            if run_start is None:
+                run_start = idx
+            last_clear = idx
+            blocked_run = 0
+            continue
+        blocked_run += 1
+        if run_start is not None and blocked_run > tolerance:
+            if last_clear - run_start > best[1] - best[0]:
+                best = (run_start, last_clear)
+            run_start = None
+    if run_start is not None and last_clear - run_start > best[1] - best[0]:
+        best = (run_start, last_clear)
+    if best[1] <= best[0]:
+        return None
+    # The rule itself must also be thin underneath (text has descenders and
+    # body below its top rows; a rule is followed by paper).
+    below_top = int(y_bottom + 1.5 * px)
+    below_bottom = int(y_bottom + 4.0 * px)
+    sx0, sx1 = x0 + best[0], x0 + best[1]
+    below = dark[below_top:below_bottom, sx0:sx1 + 1]
+    if below.size and float(below.mean()) > 0.35:
+        return None
+    return (sx0, sx1)
 
 
 def _merge_segments(
@@ -389,6 +516,19 @@ def _span_is_handwriting(span: dict) -> bool:
     return any(tag in font for tag in _HANDWRITING_SPAN_TAGS)
 
 
+def _span_is_watermark(span: dict) -> bool:
+    """Pale or translucent text (site watermarks) is not printed question text.
+
+    Such stamps often run straight across an answer line; counting them as
+    text made the underline filter throw the line away.
+    """
+    color = int(span.get("color", 0) or 0)
+    r, g, b = (color >> 16) & 255, (color >> 8) & 255, color & 255
+    if 0.299 * r + 0.587 * g + 0.114 * b > 150:
+        return True
+    return float(span.get("alpha", 255) or 255) < 160
+
+
 def _extract_non_line_text_boxes(
     page: pymupdf.Page,
 ) -> tuple[list[tuple[float, float, float, float]], bool]:
@@ -396,22 +536,25 @@ def _extract_non_line_text_boxes(
     boxes: list[tuple[float, float, float, float]] = []
     has_image = False
     try:
-        text_dict = page.get_text("dict")
+        # TEXTFLAGS_TEXT skips decoding image blocks (slow on scanned pages).
+        text_dict = page.get_text("dict", flags=pymupdf.TEXTFLAGS_TEXT)
     except Exception:
         return boxes, False
+    try:
+        for info in page.get_image_info():
+            bbox = info.get("bbox")
+            if bbox and (bbox[2] - bbox[0]) > 100 and (bbox[3] - bbox[1]) > 20:
+                has_image = True
+                break
+    except Exception:
+        pass
 
     for block in text_dict.get("blocks", []):
-        btype = block.get("type", 0)
-        if btype == 1:
-            bbox = block.get("bbox")
-            if bbox and len(bbox) >= 4 and (bbox[2] - bbox[0]) > 100 and (bbox[3] - bbox[1]) > 20:
-                has_image = True
-            continue
-        if btype != 0:
+        if block.get("type", 0) != 0:
             continue
         for line in block.get("lines", []):
             for span in line.get("spans", []):
-                if _span_is_handwriting(span):
+                if _span_is_handwriting(span) or _span_is_watermark(span):
                     continue
                 text = str(span.get("text", "")).strip()
                 if not text or _is_line_text(text):
@@ -564,3 +707,40 @@ def adjacent_line(
         return min(below, key=lambda c: c.y - line.y) if below else None
     above = [c for c in candidates if c.y < line.y - 0.5]
     return min(above, key=lambda c: line.y - c.y) if above else None
+
+def snap_line(
+    lines: list[dict],
+    x: float,
+    y: float,
+    x_margin: float = 10.0,
+) -> dict | None:
+    """Choose the answer line a click in Write mode refers to.
+
+    People click in the writing space *above* a line (where the letters go)
+    as often as on the line itself, so a line below the click is accepted up
+    to about one line pitch away, while a line above the click only counts
+    when the click is just under it.
+    """
+    best: dict | None = None
+    best_cost = float("inf")
+    for line in lines:
+        x0 = float(line["x0"])
+        x1 = float(line["x1"])
+        if x < x0 - x_margin or x > x1 + x_margin:
+            continue
+        line_y = float(line["y"])
+        pitch = float(line.get("pitch", 0) or 0) or _DEFAULT_PITCH
+        if line_y >= y:
+            distance = line_y - y
+            if distance > max(18.0, min(40.0, pitch * 1.05)):
+                continue
+            cost = distance
+        else:
+            distance = y - line_y
+            if distance > 7.0:
+                continue
+            cost = distance * 2.5
+        if cost < best_cost:
+            best = line
+            best_cost = cost
+    return best
