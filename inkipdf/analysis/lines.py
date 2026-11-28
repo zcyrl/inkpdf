@@ -455,18 +455,29 @@ def group_answer_blocks(lines: list[AnswerLine]) -> list[AnswerBlock]:
     median_pitch = float(statistics.median(candidate_gaps)) if candidate_gaps else _DEFAULT_PITCH
     max_gap = 1.4 * median_pitch
 
+    # Group by each block's *own* pitch: a graph grid (5 pt) elsewhere on the
+    # page must not shrink the allowed gap between real answer lines (25 pt).
     raw_groups: list[list[AnswerLine]] = [[ordered[0]]]
     for curr in ordered[1:]:
-        prev = raw_groups[-1][-1]
+        group = raw_groups[-1]
+        prev = group[-1]
         dy = curr.y - prev.y
-        if (
-            curr.page == prev.page
-            and 4.0 <= dy <= max_gap
-            and _similar_x_extent(prev, curr)
-        ):
-            raw_groups[-1].append(curr)
+        if len(group) >= 2:
+            own = group[-1].y - group[-2].y
+            fits = abs(dy - own) <= max(2.0, 0.4 * own)
+        else:
+            fits = 4.0 <= dy <= max(max_gap, 45.0)
+        if curr.page == prev.page and dy >= 4.0 and fits and _similar_x_extent(prev, curr):
+            group.append(curr)
         else:
             raw_groups.append([curr])
+    # Dense evenly spaced rules (graph paper / plot grids) are not answer lines.
+    raw_groups = [
+        g for g in raw_groups
+        if not (len(g) >= 6 and (g[-1].y - g[0].y) / (len(g) - 1) < 9.0)
+    ]
+    if not raw_groups:
+        return []
 
     blocks: list[AnswerBlock] = []
     for block_id, group in enumerate(raw_groups):
