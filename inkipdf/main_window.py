@@ -74,6 +74,7 @@ class MainWindow(QMainWindow):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.settings = settings
         self.worker = worker
+        self._own_shortcuts = {}
         self.setWindowTitle("InkPDF")
         icon = QApplication.windowIcon()
         if icon.isNull():
@@ -234,6 +235,8 @@ class MainWindow(QMainWindow):
         if hasattr(self, "_welcome"):
             self._welcome.setVisible(not has_tabs)
         self._layout_chrome()
+
+    _own_shortcuts: dict[QAction, list[QKeySequence]]
 
     def _action(self, text: str, shortcut: str | QKeySequence | list[str] | None = None,
                 slot: Callable | None = None, checkable: bool = False) -> QAction:
@@ -1506,7 +1509,7 @@ class MainWindow(QMainWindow):
         setattr(self.settings, settings_map[key], bool(checked))
         tab = self.current_tab()
         if tab is not None:
-            tab.refresh_ink_style()
+            tab.refresh_ink_style(key)
             if getattr(tab, "selected_write_id", None):
                 tab.restyle_write_op(tab.selected_write_id, **{key: bool(checked)})
             tab.view.setFocus()
@@ -1522,7 +1525,7 @@ class MainWindow(QMainWindow):
         self.settings.handwriting_highlight = color_hex
         tab = self.current_tab()
         if tab is not None:
-            tab.refresh_ink_style()
+            tab.refresh_ink_style("highlight")
             if getattr(tab, "selected_write_id", None):
                 tab.restyle_write_op(tab.selected_write_id, highlight=color_hex)
             tab.view.setFocus()
@@ -1540,7 +1543,7 @@ class MainWindow(QMainWindow):
         icons.set_icon(self.align_btn, f"align_{mode}")
         tab = self.current_tab()
         if tab is not None:
-            tab.refresh_ink_style()
+            tab.refresh_ink_style("align")
             if getattr(tab, "selected_write_id", None):
                 tab.restyle_write_op(tab.selected_write_id, align=mode)
             tab.view.setFocus()
@@ -1550,7 +1553,7 @@ class MainWindow(QMainWindow):
         self.settings.handwriting_line_spacing = float(mult)
         tab = self.current_tab()
         if tab is not None:
-            tab.refresh_ink_style()
+            tab.refresh_ink_style("line_spacing")
             if getattr(tab, "selected_write_id", None):
                 tab.restyle_write_op(tab.selected_write_id, line_spacing=float(mult))
             tab.view.setFocus()
@@ -1602,7 +1605,8 @@ class MainWindow(QMainWindow):
         )
         tab = self.current_tab()
         if tab is not None:
-            tab.refresh_ink_style()
+            tab.refresh_ink_style(
+                "bold", "italic", "underline", "strikeout", "highlight", "align", "line_spacing")
             if getattr(tab, "selected_write_id", None):
                 tab.restyle_write_op(tab.selected_write_id, clear_format=True)
             tab.view.setFocus()
@@ -1679,7 +1683,7 @@ class MainWindow(QMainWindow):
         self.sync_writing_controls(fontfile=path)
         tab = self.current_tab()
         if tab is not None:
-            tab.refresh_ink_style()
+            tab.refresh_ink_style("fontfile")
             if getattr(tab, "selected_write_id", None):
                 tab.restyle_write_op(tab.selected_write_id, fontfile=path)
         self.settings.save()
@@ -1689,7 +1693,7 @@ class MainWindow(QMainWindow):
         self.sync_writing_controls(color_hex=color)
         tab = self.current_tab()
         if tab is not None:
-            tab.refresh_ink_style()
+            tab.refresh_ink_style("color")
             if getattr(tab, "selected_write_id", None):
                 tab.restyle_write_op(tab.selected_write_id, color_hex=color)
         self.settings.save()
@@ -1701,7 +1705,7 @@ class MainWindow(QMainWindow):
         self.sync_writing_controls(size=size)
         tab = self.current_tab()
         if tab is not None:
-            tab.refresh_ink_style()
+            tab.refresh_ink_style("size")
             if getattr(tab, "selected_write_id", None):
                 tab.restyle_write_op(tab.selected_write_id, size=size)
         self.settings.save()
@@ -1872,24 +1876,18 @@ class MainWindow(QMainWindow):
             else False
         )
         suppress = typing or text_focus
-        for name, _label, key in TOOL_ACTIONS:
-            action = self.tool_actions[name]
-            action.setEnabled(True)
-            action.setShortcut(QKeySequence() if suppress else QKeySequence(key))
-        self.timer_action.setEnabled(True)
-        self.timer_action.setShortcut(QKeySequence() if suppress else QKeySequence("T"))
-        # Prevent WindowShortcut QActions from hijacking native text-editing keys
-        # (FindBar, spinboxes) or Direct-Write / Edit-Text in-editor shortcuts.
-        self.copy_action.setShortcut(QKeySequence() if suppress else QKeySequence("Ctrl+C"))
-        self.select_all_action.setShortcut(QKeySequence() if suppress else QKeySequence("Ctrl+A"))
-        self.undo_action.setShortcut(QKeySequence() if suppress else QKeySequence("Ctrl+Z"))
-        self.redo_action.setShortcuts(
-            [] if suppress else [QKeySequence("Ctrl+Shift+Z"), QKeySequence("Ctrl+Y")]
-        )
-        self.zoom_in_action.setShortcut(QKeySequence() if typing else QKeySequence("Ctrl++"))
-        self.zoom_out_action.setShortcut(QKeySequence() if typing else QKeySequence("Ctrl+-"))
-        self.next_page_action.setShortcut(QKeySequence() if typing else QKeySequence("Ctrl+Down"))
-        self.previous_page_action.setShortcut(QKeySequence() if typing else QKeySequence("Ctrl+Up"))
+        # Keys that mean something else while text is being entered are taken
+        # away from their actions and later given back exactly as defined.
+        while_text = [self.tool_actions[name] for name, _label, _key in TOOL_ACTIONS]
+        while_text += [self.copy_action, self.select_all_action,
+                       self.undo_action, self.redo_action]
+        while_typing = [self.next_page_action, self.previous_page_action]
+        for actions, off in ((while_text, suppress), (while_typing, typing)):
+            for action in actions:
+                keys = self._own_shortcuts.setdefault(action, action.shortcuts())
+                wanted = [] if off else keys
+                if action.shortcuts() != wanted:
+                    action.setShortcuts(wanted)
 
     def _focus_changed(self, old: QWidget | None, new: QWidget | None) -> None:
         QTimer.singleShot(0, self._update_tool_shortcuts)

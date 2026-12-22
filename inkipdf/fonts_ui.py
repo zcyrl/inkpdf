@@ -54,6 +54,19 @@ def register_font(fontfile: str | Path) -> str:
     return family
 
 
+def _match_pdf(font: QFont) -> QFont:
+    """Space letters the way the PDF writer does.
+
+    MuPDF places plain glyph advances: no kerning, no ligatures.  With Qt's
+    defaults a full line was up to 7 pt narrower on screen than on paper, so
+    text jumped sideways the moment an answer was finished.
+    """
+    font.setKerning(False)
+    for tag in ("liga", "clig", "calt"):
+        font.setFeature(QFont.Tag(tag.encode()), 0)
+    return font
+
+
 def make_font(family: str, pixel_size: float, bold: bool = False, italic: bool = False) -> QFont:
     font = QFont(family)
     font.setPixelSize(max(1, int(round(pixel_size))))
@@ -63,7 +76,7 @@ def make_font(family: str, pixel_size: float, bold: bool = False, italic: bool =
         font.setItalic(True)
     font.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
     font.setStyleStrategy(QFont.StyleStrategy.PreferAntialias)
-    return font
+    return _match_pdf(font)
 
 
 def is_handwriting_name(name: str) -> bool:
@@ -100,7 +113,7 @@ def scaled_font_100(family: str, bold: bool = False, italic: bool = False) -> QF
             font.setItalic(True)
         font.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
         font.setStyleStrategy(QFont.StyleStrategy.PreferAntialias)
-        _FONTS_100[key] = font
+        _FONTS_100[key] = _match_pdf(font)
     return font
 
 
@@ -115,11 +128,11 @@ def metrics_for(family: str, bold: bool = False, italic: bool = False) -> QFontM
 
 
 def text_width(family: str, text: str, size: float, bold: bool = False, italic: bool = False) -> float:
-    """Kerning-accurate advance width of ``text`` at ``size`` px.
+    """Advance width of ``text`` at ``size`` px.
 
     Uses Qt's C++ ``horizontalAdvance(text)`` on the shared 100px metrics so
     caret placement and highlights match ``QPainter.drawText`` exactly with
-    zero kerning drift.
+    no drift.
     """
     if not text:
         return 0.0

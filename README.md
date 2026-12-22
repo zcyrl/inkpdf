@@ -99,7 +99,9 @@ dark notes page with an embedded subset font, and a rotated page).
 
 - **W**: Direct-Write. Click an answer line and type; the text is laid out on the line,
   wraps onto the following answer line, and is committed as real, selectable PDF text
-  with an embedded font. Esc finishes the run. Clicking your own writing again re-opens
+  with an embedded font. Esc finishes the run. Tab / Shift+Tab move to the next or
+  previous group of answer lines, Ctrl+S saves without losing the caret, and accents work
+  through dead keys, Compose and input methods. Clicking your own writing again re-opens
   it for editing.
 - **E**: Edit text. Double-click an existing text line, edit it in place, Enter commits
   and Esc cancels. Ink colour, font and background are resolved from the page; the old
@@ -139,7 +141,7 @@ dark notes page with an embedded subset font, and a rotated page).
 
 ## Study tools
 
-- Exam timer (T) with pause/reset/configurable minutes and warning colours.
+- Exam timer (Ctrl+T) with pause/reset/configurable minutes and warning colours.
 - Open a mark scheme side by side; page navigation is synced when enabled in Settings.
 - Hide all written answers for a clean practice paper, or clear them in one step.
 - Scan answer blocks into the Questions sidebar for per-question jumps.
@@ -193,6 +195,8 @@ Settings live in `~/.config/inkpdf/settings.toml`.
   LRU image cache.
 - `inkipdf/analysis/` — answer-line detection, text-style extraction, background/font
   resolution.
+- `inkipdf/tools/typing_engine.py` — text buffer, undo and line layout (no Qt);
+  `typing_base.py` adds the keyboard/mouse handling Write and Edit text share.
 - `inkipdf/tools/` — select, markup, ink, shapes, notes, Direct-Write, edit-text and
   eyedropper tools.
 - `inkipdf/session/` — operations, undo stack, sidecar/recovery storage.

@@ -525,6 +525,74 @@ class PdfView(QGraphicsView):
         self._update_visible(force=True)
         self.view_changed.emit()
 
+    def ensure_visible(self, page: int, rect: QRectF, margin: float = 28.0) -> None:
+        """Scroll just enough to show ``rect`` (PDF points); no-op if visible."""
+        if not 0 <= page < len(self.pages) or not self.pages[page].isVisible():
+            return
+        item = self.pages[page]
+        shown = self.mapFromScene(item.mapToScene(QRectF(
+            rect.x() * self.zoom, rect.y() * self.zoom,
+            rect.width() * self.zoom, rect.height() * self.zoom))).boundingRect()
+        port = self.viewport().rect().adjusted(
+            int(margin), int(self.top_inset + margin),
+            -int(margin), -int(self.bottom_inset + margin))
+        for low, high, port_low, port_high, bar in (
+            (shown.top(), shown.bottom(), port.top(), port.bottom(), self.verticalScrollBar()),
+            (shown.left(), shown.right(), port.left(), port.right(), self.horizontalScrollBar()),
+        ):
+            if high > port_high:
+                bar.setValue(bar.value() + high - port_high)
+            elif low < port_low:
+                bar.setValue(bar.value() + low - port_low)
+
+    # -- input methods ---------------------------------------------------
+    # Dead keys, Compose sequences, accents and emoji pickers only reach a
+    # widget that declares itself a text field, so the page becomes one while
+    # a typing tool has a caret on it.
+    def set_text_input(self, enabled: bool) -> None:
+        self.setAttribute(Qt.WidgetAttribute.WA_InputMethodEnabled, enabled)
+        if self.hasFocus():
+            QGuiApplication.inputMethod().update(Qt.InputMethodQuery.ImEnabled)
+
+    def text_input_moved(self) -> None:
+        if self.hasFocus():
+            QGuiApplication.inputMethod().update(Qt.InputMethodQuery.ImCursorRectangle)
+
+    @_guarded
+    def inputMethodEvent(self, event: Any) -> None:
+        handler = getattr(self.tool, "input_method", None)
+        if handler is None:
+            event.ignore()
+            return
+        handler(event.preeditString(), event.commitString(),
+                event.replacementStart(), event.replacementLength())
+        event.accept()
+
+    def inputMethodQuery(self, query: Qt.InputMethodQuery) -> Any:
+        buffer = getattr(self.tool, "buffer", None)
+        if query == Qt.InputMethodQuery.ImEnabled:
+            return self.testAttribute(Qt.WidgetAttribute.WA_InputMethodEnabled)
+        if buffer is not None:
+            if query == Qt.InputMethodQuery.ImCursorRectangle:
+                caret = self.tool.caret_rect()
+                if caret is not None and 0 <= caret[0] < len(self.pages):
+                    item, rect = self.pages[caret[0]], caret[1]
+                    shown = self.mapFromScene(item.mapToScene(QRectF(
+                        rect.x() * self.zoom, rect.y() * self.zoom,
+                        1.0, rect.height() * self.zoom))).boundingRect()
+                    return QRectF(shown)
+            start, _end = buffer.paragraph_at(buffer.caret)
+            if query == Qt.InputMethodQuery.ImSurroundingText:
+                return buffer.text[start:_end]
+            if query == Qt.InputMethodQuery.ImCursorPosition:
+                return buffer.caret - start
+            if query == Qt.InputMethodQuery.ImAnchorPosition:
+                anchor = buffer.caret if buffer.anchor is None else buffer.anchor
+                return max(0, min(_end, anchor) - start)
+            if query == Qt.InputMethodQuery.ImCurrentSelection:
+                return buffer.selected_text()
+        return super().inputMethodQuery(query)
+
     def _spread_rows(self) -> list[list[int]]:
         n = len(self.pages)
         if n == 0:
@@ -1272,14 +1340,29 @@ class PdfView(QGraphicsView):
                 editing = {Qt.Key.Key_Z, Qt.Key.Key_Y, Qt.Key.Key_A, Qt.Key.Key_C,
                            Qt.Key.Key_X, Qt.Key.Key_V, Qt.Key.Key_B, Qt.Key.Key_I,
                            Qt.Key.Key_U, Qt.Key.Key_Backspace, Qt.Key.Key_Delete,
+                           Qt.Key.Key_BracketLeft, Qt.Key.Key_BracketRight,
+                           Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Insert,
                            Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Home,
                            Qt.Key.Key_End}
+                if mods & Qt.KeyboardModifier.ShiftModifier:
+                    editing.add(Qt.Key.Key_L)        # bulleted list
+                    editing.discard(Qt.Key.Key_I)    # invert page colours
                 function_key = Qt.Key.Key_F1 <= event.key() <= Qt.Key.Key_F35
                 if not function_key and ((not ctrl and not alt) or (ctrl and event.key() in editing)):
                     event.accept()
                     return True
+        # Qt turns Tab into "focus the next widget" before keyPressEvent, which
+        # silently moved the keyboard away from the answer being typed.
+        if (event.type() == QEvent.Type.KeyPress
+                and event.key() in (Qt.Key.Key_Tab, Qt.Key.Key_Backtab)
+                and not event.modifiers() & Qt.KeyboardModifier.ControlModifier
+                and getattr(self.tool, "active", False)
+                and hasattr(self.tool, "buffer")):
+            self.keyPressEvent(event)
+            return True
         return super().event(event)
 
+    @_guarded
     def keyPressEvent(self, event: QKeyEvent) -> None:
         if self.tool is not None and self.tool.key_press(event):
             event.accept()

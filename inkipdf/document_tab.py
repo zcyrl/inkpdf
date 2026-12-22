@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import mimetypes
 from collections import deque
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable
 
@@ -18,8 +19,8 @@ from . import pdf_thread
 from .find_bar import FindBar
 from .session import store
 from .session.ops import (Operation, annot_delete_op, annot_modify_op,
-                          annot_op, current_page_map, edit_op, form_op,
-                          page_delete_op, page_insert_op, rewrite_op, write_op)
+                          annot_op, current_page_map, form_op,
+                          page_delete_op, page_insert_op, rewrite_op)
 from .session.store import SessionData
 from .session.undo import UndoStack
 from .settings import Settings
@@ -93,7 +94,11 @@ class DocumentTab(QWidget):
         self._annots_requested: set[int] = set()
         self.native_annots: dict[int, list[dict[str, Any]]] = {}
         self._autosave_timer = QTimer(self)
-        self._autosave_timer.setInterval(30_000)
+        self._typing_timer = QTimer(self)
+        self._typing_timer.setSingleShot(True)
+        self._typing_timer.setInterval(80)
+        self._typing_timer.timeout.connect(self.status_changed)
+        self._autosave_timer.setInterval(10_000)
         self._autosave_timer.timeout.connect(self._autosave)
         self._search_token = 0
         self.lines_cache: dict[int, list[dict[str, Any]]] = {}
@@ -664,9 +669,14 @@ class DocumentTab(QWidget):
             self.message("Running OCR…")
             self.worker.submit("ocr_page", doc_id=self.doc_id, page=page)
 
-    def refresh_ink_style(self) -> None:
+    def refresh_ink_style(self, *names: str) -> None:
+        """Hand changed writing settings to the open answer.
+
+        ``names`` lists what changed; everything else about a reopened answer
+        keeps its own look.
+        """
         if self.tool is not None and hasattr(self.tool, "refresh_style"):
-            self.tool.refresh_style()
+            self.tool.refresh_style(*names)
         self.status_changed.emit()
 
     def _next_token(self) -> int:
@@ -926,17 +936,8 @@ class DocumentTab(QWidget):
 
     def _write_at(self, page: int, x: float, y: float) -> None:
         self.main.set_tool("write")
-        tool = self.tool
-        if hasattr(tool, "_pending") and hasattr(tool, "_begin"):
-            tool._pending = (page, x, y)
-            lines = self.lines_cache.get(page)
-            if lines is None:
-                self.request_lines(
-                    page,
-                    lambda found, p=page, t=tool: t._begin(p, found) if self.tool is t else None,
-                )
-            else:
-                tool._begin(page, lines)
+        if hasattr(self.tool, "start_at"):
+            self.tool.start_at(page, x, y)
 
     def _search_page(self) -> None:
         self.find_bar.open()
@@ -962,11 +963,18 @@ class DocumentTab(QWidget):
 
     def commit_active_editing(self) -> None:
         """Flush an in-progress typing block before changing page structure."""
-        if self.is_typing() and hasattr(self.tool, "_commit"):
-            try:
-                self.tool._commit()
-            except Exception:
-                pass
+        if self.is_typing():
+            self.tool._commit()
+
+    def typing_changed(self) -> None:
+        """Called on every keystroke: refresh the status bar, but not 60×/s."""
+        if not self._typing_timer.isActive():
+            self._typing_timer.start()
+
+    def _ops_with_draft(self) -> list[Operation]:
+        """All operations plus the answer that is still being typed."""
+        draft = self.tool.draft_op() if hasattr(self.tool, "draft_op") else None
+        return list(self.undo.ops) + ([draft] if draft is not None else [])
 
     def _remap_bookmarks_for_page_op(self, op: Operation) -> None:
         if not self.bookmarks:
@@ -1161,8 +1169,16 @@ class DocumentTab(QWidget):
     def undo_action(self) -> None:
         if self._structure_pending:
             return
-        if self.is_typing() and hasattr(self.tool, "undo_text") and self.tool.undo_text():
-            return
+        if self.is_typing():
+            if self.tool.undo_text():
+                return
+            if self.tool.text or getattr(self.tool, "rewrite_target", None):
+                # Never reach past the open text and undo something else.
+                self.message("Nothing more to undo in this text")
+                return
+            self.tool._cancel()
+        # Ops store the page they were made on; pages may have moved since.
+        shown = self.op_page(self.undo.ops[-1]) if self.undo.ops else None
         op = self.undo.undo()
         if op is not None:
             self.select_write_op(None)
@@ -1176,14 +1192,20 @@ class DocumentTab(QWidget):
                 self._pending_focus_page = None
                 self._rebuild(structural=True)
             else:
-                affected = [op.page] if 0 <= op.page < self.page_count else None
+                affected = [shown] if shown is not None else None
                 self._rebuild(structural=False, affected_pages=affected)
 
     def redo_action(self) -> None:
         if self._structure_pending:
             return
-        if self.is_typing() and hasattr(self.tool, "redo_text") and self.tool.redo_text():
-            return
+        if self.is_typing():
+            if self.tool.redo_text():
+                return
+            if self.tool.text or getattr(self.tool, "rewrite_target", None):
+                # Never reach past the open text and undo something else.
+                self.message("Nothing more to redo in this text")
+                return
+            self.tool._cancel()
         op = self.undo.redo()
         if op is not None:
             self.select_write_op(None)
@@ -1379,126 +1401,56 @@ class DocumentTab(QWidget):
             )
         self.status_changed.emit()
 
-    def move_write_op(self, op_id: str, dx: float, dy: float) -> None:
-        op = self.get_write_op(op_id)
-        if op is None:
-            return
+    def _replace_answer(self, op: Operation, *, text: str | None = None,
+                        style: Any = None, shift: tuple[float, float] = (0.0, 0.0),
+                        duplicate: bool = False) -> bool:
+        """Lay a saved answer out again with some of its parts changed.
+
+        Every change to finished writing goes through the same layout as
+        typing does, so it re-wraps and stays on its printed lines.
+        """
+        from .tools.write import answer_op, open_answer
+
+        page = self.op_page(op)
+        if page is None:
+            return False
         data = op.data
-        new_lines = [
-            {
-                "text": str(line.get("text", "")),
-                "x": float(line.get("x", 0)) + dx,
-                "y": float(line.get("y", 0)) + dy,
-                "size": float(line.get("size", 14.0)),
-            }
-            for line in data.get("lines", [])
-        ]
-        current = self.op_page(op)
-        if current is None:
-            return
-        new_op = rewrite_op(
-            op.id,
-            current,
-            new_lines,
-            str(data.get("fontfile") or ""),
-            str(data.get("fontname") or "Caveat"),
-            tuple(data.get("color") or (26, 63, 181)),
-            float(data.get("opacity", 1.0)),
+        old_text, old_frame, old_style = open_answer(data)
+        new = answer_op(
+            page,
+            old_text if text is None else text,
+            old_frame.shifted(*shift),
+            old_style if style is None else style,
             int(data.get("rotation", 0)),
             bool(data.get("realism", False)),
-            int(data.get("seed", 1)),
-            source_text=data.get("source_text"),
-            box_x0=float(data["box_x0"]) + dx if "box_x0" in data else None,
-            box_x1=float(data["box_x1"]) + dx if "box_x1" in data else None,
-            **self._write_format_kwargs(data),
+            int(data.get("seed", 1)) + (1 if duplicate else 0),
+            None if duplicate else op.id,
         )
-        self.push_op(new_op)
-        self.select_write_op(new_op.id)
-        self.message("Moved typed text")
+        self.push_op(new)
+        self.select_write_op(new.id)
+        return True
+
+    def move_write_op(self, op_id: str, dx: float, dy: float) -> None:
+        op = self.get_write_op(op_id)
+        if op is not None and self._replace_answer(op, shift=(dx, dy)):
+            self.message("Moved typed text")
 
     def duplicate_write_op(self, op_id: str, dx: float = 12.0, dy: float = 18.0) -> None:
         op = self.get_write_op(op_id)
-        if op is None:
-            return
-        data = op.data
-        current = self.op_page(op)
-        if current is None:
-            return
-        new_lines = [
-            {
-                "text": str(line.get("text", "")),
-                "x": float(line.get("x", 0)) + dx,
-                "y": float(line.get("y", 0)) + dy,
-                "size": float(line.get("size", 14.0)),
-            }
-            for line in data.get("lines", [])
-        ]
-        dup = write_op(
-            current,
-            new_lines,
-            str(data.get("fontfile") or ""),
-            str(data.get("fontname") or "Caveat"),
-            tuple(data.get("color") or (26, 63, 181)),
-            float(data.get("opacity", 1.0)),
-            int(data.get("rotation", 0)),
-            bool(data.get("realism", False)),
-            int(data.get("seed", 1)) + 1,
-            source_text=data.get("source_text"),
-            box_x0=float(data["box_x0"]) + dx if "box_x0" in data else None,
-            box_x1=float(data["box_x1"]) + dx if "box_x1" in data else None,
-            **self._write_format_kwargs(data),
-        )
-        self.push_op(dup)
-        self.select_write_op(dup.id)
-        self.message("Duplicated typed text")
+        if op is not None and self._replace_answer(op, shift=(dx, dy), duplicate=True):
+            self.message("Duplicated typed text")
 
     def resize_write_op(self, op_id: str, new_size: float | None = None, delta: float = 0.0) -> None:
+        from .tools.write import Style, clamp_size
+
         op = self.get_write_op(op_id)
-        if op is None:
+        if op is None or not op.data.get("lines"):
             return
-        data = op.data
-        lines = data.get("lines") or []
-        if not lines:
-            return
-        base_size = float(lines[0].get("size", 14.0))
-        target_size = max(6.0, min(72.0, float(new_size) if new_size is not None else base_size + delta))
-        ratio = target_size / max(1.0, base_size)
-        base_y0 = float(lines[0].get("y", 0))
-        new_lines = []
-        for idx, line in enumerate(lines):
-            ly = float(line.get("y", 0))
-            new_y = base_y0 if idx == 0 else base_y0 + (ly - base_y0) * ratio
-            new_lines.append(
-                {
-                    "text": str(line.get("text", "")),
-                    "x": float(line.get("x", 0)),
-                    "y": new_y,
-                    "size": target_size,
-                }
-            )
-        current = self.op_page(op)
-        if current is None:
-            return
-        new_op = rewrite_op(
-            op.id,
-            current,
-            new_lines,
-            str(data.get("fontfile") or ""),
-            str(data.get("fontname") or "Caveat"),
-            tuple(data.get("color") or (26, 63, 181)),
-            float(data.get("opacity", 1.0)),
-            int(data.get("rotation", 0)),
-            bool(data.get("realism", False)),
-            int(data.get("seed", 1)),
-            source_text=data.get("source_text"),
-            box_x0=float(data["box_x0"]) if "box_x0" in data else None,
-            box_x1=float(data["box_x1"]) if "box_x1" in data else None,
-            **self._write_format_kwargs(data),
-        )
-        self.settings.handwriting_size = target_size
-        self.push_op(new_op)
-        self.select_write_op(new_op.id)
-        self.message(f"Typed text size: {target_size:.1f} pt")
+        style = Style.from_data(op.data)
+        size = clamp_size(new_size if new_size is not None else style.size + delta)
+        if self._replace_answer(op, style=replace(style, size=size)):
+            self.settings.handwriting_size = size
+            self.message(f"Typed text size: {size:.1f} pt")
 
     def restyle_write_op(
         self,
@@ -1507,110 +1459,49 @@ class DocumentTab(QWidget):
         fontfile: str | None = None,
         color_hex: str | None = None,
         size: float | None = None,
-        bold: bool | None = None,
-        italic: bool | None = None,
-        underline: bool | None = None,
-        strikeout: bool | None = None,
-        highlight: str | None = None,
-        align: str | None = None,
-        line_spacing: float | None = None,
         text_case: str | None = None,
         list_mode: str | None = None,
         clear_format: bool = False,
+        **changes: Any,
     ) -> bool:
+        """Change the look of a finished answer.
+
+        ``changes`` takes the plain ``Style`` fields: bold, italic, underline,
+        strikeout, highlight, align and line_spacing.
+        """
+        from PyQt6.QtGui import QColor
+
+        from . import fonts_ui
+        from .tools.typing_engine import apply_text_case, toggle_list
+        from .tools.write import INK_PRESETS, Style, open_answer
+
         op = self.get_write_op(op_id)
         if op is None:
             return False
         if size is not None:
             self.resize_write_op(op_id, new_size=size)
             return True
-        import re
-        from PyQt6.QtGui import QColor
-
-        from . import fonts_ui
-        from .tools.write import apply_text_case
-
-        data = op.data
-        use_fontfile = str(fontfile if fontfile is not None else data.get("fontfile") or "")
-        use_family = (
-            fonts_ui.register_font(use_fontfile)
-            if use_fontfile
-            else str(data.get("fontname") or "Caveat")
-        )
-        if color_hex is not None:
-            qc = QColor(color_hex)
-            use_color = (qc.red(), qc.green(), qc.blue()) if qc.isValid() else tuple(data.get("color") or (26, 63, 181))
-            use_opacity = 0.82 if color_hex.lower() == "#55565c" else 1.0
-        else:
-            use_color = tuple(data.get("color") or (26, 63, 181))
-            use_opacity = float(data.get("opacity", 1.0))
-        fmt = self._write_format_kwargs(data)
+        style = Style.from_data(op.data)
         if clear_format:
-            fmt.update({
-                "bold": False, "italic": False, "underline": False,
-                "strikeout": False, "highlight": "", "align": "left", "line_spacing": 1.0,
-            })
-        else:
-            for key, val in (
-                ("bold", bold), ("italic", italic), ("underline", underline),
-                ("strikeout", strikeout), ("highlight", highlight),
-                ("align", align), ("line_spacing", line_spacing),
-            ):
-                if val is not None:
-                    fmt[key] = val
-        current = self.op_page(op)
-        if current is None:
-            return False
-        lines = [dict(item) for item in (data.get("lines") or [])]
+            style = replace(style, bold=False, italic=False, underline=False,
+                            strikeout=False, highlight="", align="left", line_spacing=1.0)
+        if fontfile:
+            changes.update(fontfile=fontfile, family=fonts_ui.register_font(fontfile))
+        color = QColor(color_hex or "")
+        if color.isValid():
+            changes.update(
+                color=(color.red(), color.green(), color.blue()),
+                opacity=next((a for _n, c, a in INK_PRESETS if QColor(c) == color), 1.0),
+            )
+        style = replace(style, **{k: v for k, v in changes.items() if v is not None})
+        text = open_answer(op.data)[0]
         if text_case is not None:
-            for item in lines:
-                item["text"] = apply_text_case(str(item.get("text", "")), text_case)
-        if list_mode == "bullet":
-            all_b = all(str(item.get("text", "")).startswith("• ") for item in lines)
-            for item in lines:
-                clean = re.sub(r"^(• |- |\d+\. )", "", str(item.get("text", "")))
-                item["text"] = clean if all_b else f"• {clean}"
-        elif list_mode == "number":
-            all_n = all(bool(re.match(r"^\d+\. ", str(item.get("text", "")))) for item in lines)
-            for idx, item in enumerate(lines, start=1):
-                clean = re.sub(r"^(• |- |\d+\. )", "", str(item.get("text", "")))
-                item["text"] = clean if all_n else f"{idx}. {clean}"
-        if align is not None and lines:
-            page_w = float(self.view.pages[current].page_width) if 0 <= current < len(self.view.pages) else 595.0
-            box_x0 = 24.0
-            box_x1 = max(box_x0 + 40.0, page_w - 24.0)
-            for item in lines:
-                sz = float(item.get("size", 14.0))
-                w = fonts_ui.text_width(use_family, str(item.get("text", "")), sz,
-                                        bold=fmt["bold"], italic=fmt["italic"])
-                if align == "center":
-                    item["x"] = box_x0 + max(0.0, (box_x1 - box_x0 - w) / 2.0)
-                elif align == "right":
-                    item["x"] = max(box_x0, box_x1 - w)
-                else:
-                    item["x"] = box_x0
-        if line_spacing is not None and len(lines) > 1:
-            base_y = float(lines[0].get("y", 0))
-            base_pitch = max(float(lines[0].get("size", 14.0)) * 1.4,
-                             (float(lines[1].get("y", base_y)) - base_y) / max(0.5, float(data.get("line_spacing", 1.0) or 1.0)))
-            for idx, item in enumerate(lines):
-                item["y"] = base_y + idx * base_pitch * float(fmt["line_spacing"])
-        new_op = rewrite_op(
-            op.id,
-            current,
-            lines,
-            use_fontfile,
-            use_family,
-            use_color,
-            use_opacity,
-            int(data.get("rotation", 0)),
-            bool(data.get("realism", False)),
-            int(data.get("seed", 1)),
-            **fmt,
-        )
-        self.push_op(new_op)
-        self.select_write_op(new_op.id)
-        self.message(f"Updated typed text style ({use_family})")
+            text = apply_text_case(text, text_case)
+        if list_mode is not None:
+            text = "\n".join(toggle_list(text.split("\n"), list_mode))
+        if not self._replace_answer(op, text=text, style=style):
+            return False
+        self.message(f"Updated typed text style ({style.family})")
         return True
 
     def delete_write_op(self, op_id: str) -> None:
@@ -1641,7 +1532,9 @@ class DocumentTab(QWidget):
         op = self.get_write_op(op_id)
         if op is None:
             return
-        text = "\n".join(str(line.get("text", "")) for line in op.data.get("lines", []))
+        from .tools.write import source_of
+
+        text = source_of(op.data)
         if text:
             QGuiApplication.clipboard().setText(text)
             self.message("Copied typed text")
@@ -1655,22 +1548,7 @@ class DocumentTab(QWidget):
         current = self.op_page(op)
         if current is None:
             return
-        target = {
-            "id": op.id,
-            "page": current,
-            "data": op.data,
-            "line": (op.data.get("lines") or [{}])[0],
-        }
-        lines = self.lines_cache.get(current)
-        tool = self.tool
-        if hasattr(tool, "_begin_rewrite"):
-            if lines is None:
-                self.request_lines(
-                    current,
-                    lambda found, p=current, t=target, w=tool: w._begin_rewrite(p, found, t) if self.tool is w else None,
-                )
-            else:
-                tool._begin_rewrite(current, lines, target)
+        self.tool._begin_rewrite(current, {"id": op.id, "data": op.data})
 
     def _rebuild(self, structural: bool = False, affected_pages: list[int] | None = None) -> None:
         self.worker.submit(
@@ -1739,12 +1617,14 @@ class DocumentTab(QWidget):
     def set_answers_visible(self, visible: bool) -> None:
         if visible == self.answers_visible:
             return
+        self.commit_active_editing()
         self.answers_visible = visible
         self.settings.show_answers = visible
         self._rebuild()
         self.message("Answers shown" if visible else "Answers hidden — practice on a clean paper")
 
     def clear_answers(self) -> None:
+        self.commit_active_editing()
         if not any(op.kind in {"write", "rewrite"} for op in self.undo.ops):
             self.message("There are no written answers to clear")
             return
@@ -1990,7 +1870,7 @@ class DocumentTab(QWidget):
 
     def session_data(self) -> SessionData:
         return SessionData(
-            ops=list(self.undo.ops),
+            ops=self._ops_with_draft(),
             bookmarks=list(self.bookmarks),
             marks=dict(self.marks),
             source_sha256=self.sha,
@@ -2003,7 +1883,8 @@ class DocumentTab(QWidget):
             self.message(f"Could not save sidecar: {exc}")
 
     def _autosave(self) -> None:
-        if not self.dirty or not self.opened_ok:
+        typing = hasattr(self.tool, "draft_op") and self.tool.draft_op() is not None
+        if not (self.dirty or typing) or not self.opened_ok:
             return
         try:
             store.save_recovery(self.sha, self.session_data())
@@ -2013,20 +1894,21 @@ class DocumentTab(QWidget):
     def save_document(self) -> None:
         if not self.opened_ok:
             return
-        if self.is_typing() and hasattr(self.tool, "_commit"):
-            self.tool._commit()
+        # Saving mid-sentence keeps the caret: the open answer is written to
+        # the file as it stands and typing simply goes on.
+        if not hasattr(self.tool, "draft_op"):
+            self.commit_active_editing()
         self.save_session()
         self.worker.submit(
             "save", doc_id=self.doc_id, path=str(self.path),
-            ops=[op.to_dict() for op in self.undo.ops], flatten=True,
+            ops=[op.to_dict() for op in self._ops_with_draft()], flatten=True,
         )
         self.settings.save()
 
     def save_copy(self) -> None:
         path, _ = QFileDialog.getSaveFileName(self, "Save a copy", str(self.path.with_stem(self.path.stem + "-copy")), "PDF (*.pdf)")
         if path:
-            if self.is_typing() and hasattr(self.tool, "_commit"):
-                self.tool._commit()
+            self.commit_active_editing()
             self.worker.submit(
                 "save", doc_id=self.doc_id, path=path,
                 ops=[op.to_dict() for op in self.undo.ops], flatten=True, is_copy=True,
@@ -2035,6 +1917,7 @@ class DocumentTab(QWidget):
     def print_document(self) -> None:
         if not self.opened_ok or self.page_count <= 0:
             return
+        self.commit_active_editing()   # the open answer belongs on paper too
         printer = QPrinter(QPrinter.PrinterMode.HighResolution)
         printer.setFromTo(1, self.page_count)
         dialog = QPrintDialog(printer, self)
@@ -2064,6 +1947,7 @@ class DocumentTab(QWidget):
         )
 
     def export_png(self) -> None:
+        self.commit_active_editing()
         directory = QFileDialog.getExistingDirectory(self, "Export pages as PNG")
         if directory:
             self.worker.submit("export_png", doc_id=self.doc_id, directory=directory, stem=self.path.stem)
