@@ -108,6 +108,9 @@ class DocumentTab(QWidget):
         self.timer_overlay = None
         self.questions_loaded = False
         self._question_token = 0
+        self.outline_loaded = False
+        self._outline_token = 0
+        self._outline_scanning = False
         self._print_painter: QPainter | None = None
         self._print_printer: QPrinter | None = None
         self._print_started = False
@@ -238,7 +241,19 @@ class DocumentTab(QWidget):
         self.view.set_document(self.doc_id, payload["pages"])
         self.view.set_color_mode(self.view.color_mode)
         self.sidebar.populate_thumbnails(self.page_count)
-        self.sidebar.set_outline(list(payload.get("toc") or []))
+        toc = list(payload.get("toc") or [])
+        if toc:
+            self.outline_loaded = True
+            self._outline_scanning = False
+            self.sidebar.set_outline(toc, source="embedded")
+        else:
+            self.outline_loaded = False
+            self._outline_scanning = False
+            self.sidebar.set_outline([], source="embedded")
+            self.scan_outline(
+                urgent=self.sidebar.indexOf(self.sidebar.outline)
+                == self.sidebar._stack.currentIndex()
+            )
         self.sidebar.set_bookmarks(self.bookmarks)
         self._refresh_annotations()
         self._thumb_timer.start()
@@ -346,9 +361,36 @@ class DocumentTab(QWidget):
             "detect_questions", doc_id=self.doc_id, token=self._question_token
         )
 
+    def _on_outline(self, payload: dict[str, Any]) -> None:
+        if int(payload.get("token", 0)) != self._outline_token:
+            return
+        self._outline_scanning = False
+        self.outline_loaded = True
+        self.sidebar.set_outline(
+            list(payload.get("toc") or []),
+            source=str(payload.get("source", "headings")),
+        )
+
+    def scan_outline(self, *, urgent: bool = False) -> None:
+        if not self.opened_ok or self.outline_loaded:
+            return
+        if self._outline_scanning and not urgent:
+            return
+        self._outline_token += 1
+        self._outline_scanning = True
+        self.sidebar.set_outline_loading(True)
+        self.worker.submit(
+            "detect_outline",
+            doc_id=self.doc_id,
+            token=self._outline_token,
+            priority_hint=3 if urgent else 6,
+        )
+
     def _sidebar_tab_changed(self, index: int) -> None:
         if index == self.sidebar.indexOf(self.sidebar.question_list):
             self.scan_questions()
+        elif index == self.sidebar.indexOf(self.sidebar.outline) and not self.outline_loaded:
+            self.scan_outline(urgent=True)
 
     def _on_background(self, payload: dict[str, Any]) -> None:
         callback = self._bg_callbacks.pop(int(payload.get("token", 0)), None)
@@ -398,9 +440,21 @@ class DocumentTab(QWidget):
             self.questions_loaded = False
             self._question_token += 1
             self.sidebar.question_list.clear()
+            self._outline_token += 1
+            self._outline_scanning = False
+            self.outline_loaded = False
             self.view.cache.invalidate_doc(self.doc_id)
             self.sidebar.populate_thumbnails(self.page_count)
-            self.sidebar.set_outline(list(payload.get("toc") or []))
+            toc = list(payload.get("toc") or [])
+            if toc:
+                self.outline_loaded = True
+                self.sidebar.set_outline(toc, source="embedded")
+            else:
+                self.sidebar.set_outline([], source="embedded")
+                self.scan_outline(
+                    urgent=self.sidebar.indexOf(self.sidebar.outline)
+                    == self.sidebar._stack.currentIndex()
+                )
             self.sidebar.set_bookmarks(self.bookmarks)
             focus = self._pending_focus_page
             if focus is None:

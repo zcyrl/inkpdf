@@ -433,6 +433,8 @@ QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 4px; }
 FindBar#floatingFindBar { background: $panel; border: 1px solid $border_strong; border-radius: 14px; }
 FindBar { background: $panel; border: 1px solid $border_strong; border-radius: 10px; }
 QLabel#docTitle { font-size: 13px; font-weight: 600; color: $text; padding: 0 8px; }
+QLabel#outlineHint { color: $muted; font-size: 11px; padding: 6px 10px 4px 10px; border-bottom: 1px solid $border; }
+QLabel#outlineEmpty { color: $muted; padding: 16px 14px; }
 QFrame#toolPill { background: $chrome_hover; border: 1px solid $glass_edge; border-radius: 12px; }
 QFrame#toolPill QToolButton { padding: 4px 6px; border-radius: 9px; }
 """)

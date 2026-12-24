@@ -106,12 +106,31 @@ class Sidebar(QWidget):
         self.thumb_list.viewport().installEventFilter(self)
         self.add_section(self.thumb_list, "pages", "Pages", "Thumbnails")
 
-        self.outline = QTreeWidget(self)
+        self._outline_page = QWidget(self)
+        outline_layout = QVBoxLayout(self._outline_page)
+        outline_layout.setContentsMargins(0, 0, 0, 0)
+        outline_layout.setSpacing(0)
+        self.outline_hint = QLabel("", self._outline_page)
+        self.outline_hint.setObjectName("outlineHint")
+        self.outline_hint.hide()
+        outline_layout.addWidget(self.outline_hint)
+
+        self.outline = QTreeWidget(self._outline_page)
         self.outline.setHeaderHidden(True)
         self.outline.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.outline.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.outline.itemClicked.connect(self._outline_clicked)
-        self.add_section(self.outline, "outline", "Outline", "Outline / table of contents")
+        self.outline.itemActivated.connect(self._outline_clicked)
+        outline_layout.addWidget(self.outline, 1)
+
+        self.outline_empty = QLabel("No outline in this PDF", self._outline_page)
+        self.outline_empty.setObjectName("outlineEmpty")
+        self.outline_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.outline_empty.setWordWrap(True)
+        self.outline_empty.hide()
+        outline_layout.addWidget(self.outline_empty, 1)
+
+        self.add_section(self._outline_page, "outline", "Outline", "Outline / table of contents")
 
         bookmarks_page = QWidget(self)
         bookmark_layout = QVBoxLayout(bookmarks_page)
@@ -172,9 +191,13 @@ class Sidebar(QWidget):
         self._stack.setCurrentIndex(index)
 
     def setCurrentWidget(self, widget: QWidget) -> None:  # noqa: N802 (Qt naming)
+        if widget is self.outline:
+            widget = self._outline_page
         self._stack.setCurrentWidget(widget)
 
     def indexOf(self, widget: QWidget) -> int:  # noqa: N802 (Qt naming)
+        if widget is self.outline:
+            widget = self._outline_page
         return self._stack.indexOf(widget)
 
     # -- thumbnails ------------------------------------------------------
@@ -300,16 +323,50 @@ class Sidebar(QWidget):
             self.thumbnail_needed.emit(page)
 
     # -- outline ---------------------------------------------------------
-    def set_outline(self, toc: list[list[Any]]) -> None:
+    def set_outline_loading(self, loading: bool) -> None:
+        if loading and self.outline.topLevelItemCount() == 0:
+            self.outline.hide()
+            self.outline_hint.hide()
+            self.outline_empty.setText("Scanning outline…")
+            self.outline_empty.show()
+        elif not loading and self.outline.topLevelItemCount() == 0:
+            self.outline.hide()
+            self.outline_hint.hide()
+            self.outline_empty.setText("No outline in this PDF")
+            self.outline_empty.show()
+
+    def set_outline(self, toc: list[list[Any]], *, source: str = "embedded") -> None:
         self.outline.clear()
+        if not toc:
+            self.outline.hide()
+            self.outline_hint.hide()
+            self.outline_empty.setText("No outline in this PDF")
+            self.outline_empty.show()
+            return
+
+        self.outline_empty.hide()
+        self.outline.show()
+        if source == "links":
+            self.outline_hint.setText("From table of contents")
+            self.outline_hint.show()
+        elif source == "headings":
+            self.outline_hint.setText("Auto-detected outline")
+            self.outline_hint.show()
+        else:
+            self.outline_hint.hide()
+
         stack: list[tuple[int, QTreeWidgetItem]] = []
         for entry in toc:
             if len(entry) < 3:
                 continue
             level, title, page = int(entry[0]), str(entry[1]), int(entry[2])
             item = QTreeWidgetItem([title])
-            item.setToolTip(0, f"{title}  (page {page})")
-            item.setData(0, Qt.ItemDataRole.UserRole, page - 1)
+            if page >= 1:
+                item.setToolTip(0, f"{title}  (page {page})")
+                item.setData(0, Qt.ItemDataRole.UserRole, page - 1)
+            else:
+                item.setToolTip(0, title)
+                item.setData(0, Qt.ItemDataRole.UserRole, None)
             while stack and stack[-1][0] >= level:
                 stack.pop()
             if stack:
@@ -319,10 +376,29 @@ class Sidebar(QWidget):
             stack.append((level, item))
         self.outline.expandToDepth(0)
 
+    @staticmethod
+    def _first_valid_outline_page(item: QTreeWidgetItem) -> int | None:
+        for i in range(item.childCount()):
+            child = item.child(i)
+            page = child.data(0, Qt.ItemDataRole.UserRole)
+            if page is not None and int(page) >= 0:
+                return int(page)
+            nested = Sidebar._first_valid_outline_page(child)
+            if nested is not None:
+                return nested
+        return None
+
     def _outline_clicked(self, item: QTreeWidgetItem, column: int) -> None:
         page = item.data(0, Qt.ItemDataRole.UserRole)
-        if page is not None:
+        if page is not None and int(page) >= 0:
             self.page_requested.emit(int(page))
+            return
+        if item.childCount() > 0:
+            if not item.isExpanded():
+                item.setExpanded(True)
+            first_page = self._first_valid_outline_page(item)
+            if first_page is not None:
+                self.page_requested.emit(first_page)
 
     # -- bookmarks -------------------------------------------------------
     def set_bookmarks(self, bookmarks: list[dict[str, Any]]) -> None:

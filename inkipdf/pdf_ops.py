@@ -869,28 +869,15 @@ def write_page_map(ops: list[dict[str, Any]]) -> dict[str, int | None]:
 
 
 def sanitize_toc(doc: pymupdf.Document) -> None:
-    """Drop outline entries whose target page was deleted, and normalize levels."""
+    """Drop outline entries whose target page was deleted, keeping valid containers."""
+    from .analysis.outline import normalize_toc
+
     try:
         toc = doc.get_toc(simple=True) or []
     except Exception:
         return
-    clean: list[list[Any]] = []
-    changed = False
-    last_level = 0
-    for entry in toc:
-        if len(entry) < 3:
-            changed = True
-            continue
-        level, title, page = int(entry[0]), str(entry[1]), int(entry[2])
-        if page < 1 or page > doc.page_count:
-            changed = True
-            continue
-        level = max(1, min(level, last_level + 1))
-        if level != int(entry[0]):
-            changed = True
-        clean.append([level, title, page])
-        last_level = level
-    if not changed and len(clean) == len(toc):
+    clean = normalize_toc(toc, doc.page_count)
+    if clean == toc:
         return
     try:
         doc.set_toc(clean)

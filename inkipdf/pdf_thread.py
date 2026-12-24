@@ -150,6 +150,7 @@ class PdfWorker(QThread):
         # scrolled away are dropped instead of blocking the queue.
         self._wanted: dict[str, frozenset[int]] = {}
         self._question_token: dict[str, int] = {}
+        self._outline_token: dict[str, int] = {}
         self._handlers: dict[str, Callable[[dict[str, Any]], None]] = {
             "open_document": self._open_document,
             "close_document": self._close_document,
@@ -161,6 +162,7 @@ class PdfWorker(QThread):
             "search": self._search,
             "detect_lines": self._detect_lines,
             "detect_questions": self._detect_questions,
+            "detect_outline": self._detect_outline,
             "text_lines": self._text_lines,
             "background": self._background,
             "pick_style": self._pick_style,
@@ -188,6 +190,8 @@ class PdfWorker(QThread):
             self._search_token[doc_id] = token
         if kind == "detect_questions" and doc_id and "start_page" not in payload:
             self._question_token[doc_id] = token
+        if kind == "detect_outline" and doc_id and "start_page" not in payload:
+            self._outline_token[doc_id] = token
         prio = payload.get("priority_hint")
         priority = int(prio) if prio is not None else self._priority(kind)
         self._queue.put((priority, next(self._seq), kind, payload))
@@ -214,6 +218,8 @@ class PdfWorker(QThread):
             return 4
         if kind == "thumbnail":
             return 8
+        if kind == "detect_outline":
+            return 6
         if kind == "detect_questions":
             return 9
         return 3
@@ -309,14 +315,15 @@ class PdfWorker(QThread):
                     },
                 )
                 return
+        from .analysis import outline
+
         base_page_count = doc.page_count
         pages = [
             PageGeom(page.rect.width, page.rect.height, page.rotation)
             for page in doc
         ]
-        toc = doc.get_toc(simple=True) or []
         state = DocState(doc_id, Path(payload.get("path", path)), path, base_bytes,
-                         password, doc, pages, toc=toc, encrypted=was_encrypted)
+                         password, doc, pages, encrypted=was_encrypted)
         state.base_page_count = base_page_count
         self._docs[doc_id] = state
         warnings: list[str] = []
@@ -327,12 +334,13 @@ class PdfWorker(QThread):
             except Exception as exc:
                 warnings.append(f"Could not restore edit: {exc}")
         # Page operations change geometry, so pages are measured after replay.
-        pdf_ops.sanitize_toc(doc)
+        if any(str(op.get("kind", "")).startswith("page_") for op in ops):
+            pdf_ops.sanitize_toc(doc)
         state.pages = [
             PageGeom(page.rect.width, page.rect.height, page.rotation)
             for page in doc
         ]
-        state.toc = doc.get_toc(simple=True) or []
+        state.toc = outline.extract_embedded_toc(doc)
         state.grid_pages = pdf_ops.grid_page_map(ops, base_page_count)
         state.note_ops(ops)
         pages = state.pages
@@ -352,8 +360,11 @@ class PdfWorker(QThread):
         )
 
     def _close_document(self, payload: dict[str, Any]) -> None:
-        state = self._docs.pop(str(payload["doc_id"]), None)
-        self._wanted.pop(str(payload["doc_id"]), None)
+        doc_id = str(payload["doc_id"])
+        state = self._docs.pop(doc_id, None)
+        self._wanted.pop(doc_id, None)
+        self._outline_token.pop(doc_id, None)
+        self._question_token.pop(doc_id, None)
         if state is not None:
             state.close()
 
@@ -731,6 +742,71 @@ class PdfWorker(QThread):
             {"doc_id": state.doc_id, "entries": entries, "token": token},
         )
 
+    def _detect_outline(self, payload: dict[str, Any]) -> None:
+        from .analysis import outline
+
+        doc_id = str(payload.get("doc_id", ""))
+        state = self._docs.get(doc_id)
+        if state is None:
+            return
+        token = int(payload["token"])
+        if self._outline_token.get(doc_id) != token:
+            return
+        if state.doc.page_count <= 0:
+            self.result.emit(
+                "outline",
+                {"doc_id": state.doc_id, "toc": [], "source": "none", "token": token},
+            )
+            return
+
+        start_page = int(payload.get("start_page", 0))
+        scan_state = payload.get("scan_state")
+        if start_page == 0 and scan_state is None:
+            link_toc = outline.extract_link_toc(state.doc)
+            if link_toc:
+                state.toc = link_toc
+                self.result.emit(
+                    "outline",
+                    {"doc_id": state.doc_id, "toc": link_toc, "source": "links", "token": token},
+                )
+                return
+            scan_state = outline.HeadingScanState(page_count=state.doc.page_count)
+
+        batch_end = min(state.doc.page_count, start_page + 20)
+        for index in range(start_page, batch_end):
+            if self._outline_token.get(doc_id) != token:
+                return
+            outline.scan_headings_page(state.page(index), index, scan_state)
+
+        if batch_end < state.doc.page_count:
+            if self._outline_token.get(doc_id) != token:
+                return
+            prio = payload.get("priority_hint")
+            priority = int(prio) if prio is not None else self._priority("detect_outline")
+            self._queue.put((
+                priority,
+                next(self._seq),
+                "detect_outline",
+                {
+                    **payload,
+                    "start_page": batch_end,
+                    "scan_state": scan_state,
+                },
+            ))
+            return
+
+        toc = outline.finalize_heading_toc(scan_state)
+        state.toc = toc
+        self.result.emit(
+            "outline",
+            {
+                "doc_id": state.doc_id,
+                "toc": toc,
+                "source": "headings" if toc else "none",
+                "token": token,
+            },
+        )
+
     def _text_lines(self, payload: dict[str, Any]) -> None:
         from .analysis import text_style
 
@@ -876,17 +952,21 @@ class PdfWorker(QThread):
         state.annot_map.clear()
         warnings: list[str] = []
         ops = _effective_ops(list(payload.get("ops", [])))
+        from .analysis import outline
+
         for raw in ops:
             try:
                 pdf_ops.apply_operation(doc, raw, state.annot_map)
             except Exception as exc:
                 warnings.append(str(exc))
-        pdf_ops.sanitize_toc(doc)
+        if any(str(op.get("kind", "")).startswith("page_") for op in ops):
+            pdf_ops.sanitize_toc(doc)
         state.pages = [
             PageGeom(page.rect.width, page.rect.height, page.rotation)
             for page in doc
         ]
-        state.toc = doc.get_toc(simple=True) or []
+        self._outline_token.pop(state.doc_id, None)
+        state.toc = outline.extract_embedded_toc(doc)
         state.grid_pages = pdf_ops.grid_page_map(ops, state.base_page_count)
         state.note_ops(ops)
         old = state.doc
