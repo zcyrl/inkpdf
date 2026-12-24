@@ -11,3 +11,11 @@ tests/samples/
 *.pdf.bak
 *.inkpdf-tmp
 .playwright-mcp/
+
+# Android build output and machine-specific files
+android-app/.gradle/
+android-app/.kotlin/
+android-app/local.properties
+*.apk
+*.jks
+*.keystore
