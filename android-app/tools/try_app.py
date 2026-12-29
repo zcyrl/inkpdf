@@ -58,11 +58,32 @@ def running() -> bool:
     return bool(adb("shell", f"pidof {APP}", check=False).strip())
 
 
+def dismiss_complaint(nodes: list[dict[str, str]]) -> None:
+    """Android's own apps are slow on the virtual phone; its message covers ours."""
+    title = next((node["text"] for node in nodes if node.get("text", "").endswith("isn't responding")), None)
+    if title is None:
+        return
+    if title.startswith("InkPDF"):
+        raise RuntimeError(title)
+    print(f"dismiss: {title}", flush=True)
+    for node in nodes:
+        if node.get("text") == "Wait":
+            tap(*middle(node))
+            time.sleep(2)
+
+
+def middle(node: dict[str, str]) -> tuple[int, int]:
+    left, top, right, bottom = map(int, re.findall(r"\d+", node["bounds"]))
+    return (left + right) // 2, (top + bottom) // 2
+
+
 def wait_for(label: str, seconds: float) -> dict[str, str]:
     """The enabled button or text with this label, once it is on the screen."""
     end = time.monotonic() + seconds
     while time.monotonic() < end:
-        for node in screen():
+        nodes = screen()
+        dismiss_complaint(nodes)
+        for node in nodes:
             if label in (node.get("content-desc"), node.get("text")) and node.get("enabled") == "true":
                 return node
         if not running():
@@ -76,9 +97,9 @@ def tap(x: int, y: int) -> None:
 
 
 def press(label: str, seconds: float = 30) -> None:
-    left, top, right, bottom = map(int, re.findall(r"\d+", wait_for(label, seconds)["bounds"]))
+    node = wait_for(label, seconds)
     print(f"press {label}", flush=True)
-    tap((left + right) // 2, (top + bottom) // 2)
+    tap(*middle(node))
     time.sleep(2)
 
 
@@ -163,7 +184,7 @@ def try_app() -> None:
     saved.write_bytes(adb("exec-out", "run-as", APP, "cat", f"{inside}/try.pdf"))
     with pymupdf.open(saved) as pdf:
         text = " ".join(" ".join(page.get_text().split()) for page in pdf)
-        # The pen draws into the page itself; the sample has no lines of its own.
+        # Saving bakes the pen into the page, as on the desktop; the sample has no lines.
         strokes = sum(len(page.get_drawings()) for page in pdf)
     if WORDS not in text:
         raise RuntimeError(f"{WORDS!r} is not in the saved PDF")
