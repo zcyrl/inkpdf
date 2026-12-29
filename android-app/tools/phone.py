@@ -178,7 +178,7 @@ class Phone:
             return
         width, _ = self.size()
         _, y = middle(beside)
-        for a, b in ((0.85, 0.25),) * 4 + ((0.25, 0.85),) * 4:
+        for a, b in (((0.85, 0.25),) * 5 + ((0.25, 0.85),) * 5) * 2:
             self.swipe(width * a, y, width * b, y, 500)
             time.sleep(0.8)
             if self.find(label) is not None:

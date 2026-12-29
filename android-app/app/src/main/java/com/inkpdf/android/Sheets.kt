@@ -273,7 +273,8 @@ fun ColorSheet(title: String, start: String, cancel: () -> Unit, done: (String) 
     Canvas(Modifier.padding(vertical = 12.dp).fillMaxWidth().height(28.dp).clip(RoundedCornerShape(8.dp))
         .pointerInput(Unit) { detectTapGestures { turn(it.x, size.width) } }
         .pointerInput(Unit) { detectDragGestures { change, _ -> change.consume(); turn(change.position.x, size.width) } }) {
-        drawRect(Brush.horizontalGradient(List(13) { Color.hsv(it * 30f % 360f, 1f, 1f) }))
+        // Between these seven the colours run in straight lines, so more would add nothing.
+        drawRect(Brush.horizontalGradient(List(7) { Color.hsv(it * 60f % 360f, 1f, 1f) }))
         val x = hue / 360f * size.width
         drawRect(Color.White, Offset(x - 3.dp.toPx(), 0f), Size(6.dp.toPx(), size.height), style = Stroke(2.dp.toPx()))
     }
