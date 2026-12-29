@@ -1,0 +1,35 @@
+// The Python half of the app. Applied only when android-app/engine/ holds a
+// PyMuPDF wheel; see tools/build_engine.sh.
+apply plugin: 'com.chaquo.python'
+
+def repo = rootProject.projectDir.parentFile
+def wheel = rootProject.fileTree('engine').matching { include '*.whl' }.singleFile
+def sources = layout.buildDirectory.dir('inkipdf-python').get().asFile
+
+// Only the package itself: the repository also holds tests and environments.
+sync {
+    from(repo) {
+        include 'inkipdf/**'
+        exclude '**/__pycache__/**'
+    }
+    into sources
+}
+
+android.defaultConfig.ndk.abiFilters 'arm64-v8a'
+
+chaquopy {
+    defaultConfig {
+        version = '3.13'
+        // Has to be 3.13 as well. INKPDF_PYTHON names one that is not on the path.
+        def python = System.getenv('INKPDF_PYTHON')
+        if (python) buildPython python
+        pip {
+            install wheel.path
+            install 'numpy'
+            install 'fonttools'
+        }
+        // Fonts are opened by path, so the package has to be real files.
+        extractPackages 'inkipdf'
+    }
+    sourceSets { main { srcDirs = [sources] } }
+}

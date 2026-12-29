@@ -1,8 +1,5 @@
 <resources>
     <style name="Theme.InkPDF" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">#f5f2ea</item>
-        <item name="android:statusBarColor">#f5f2ea</item>
-        <item name="android:navigationBarColor">#f5f2ea</item>
-        <item name="android:windowLightStatusBar">true</item>
     </style>
 </resources>

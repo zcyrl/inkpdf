@@ -1,89 +1,116 @@
 package com.inkpdf.android
 
-import android.app.Application
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.CancellationSignal
+import android.os.ParcelFileDescriptor
+import android.print.PageRange
+import android.print.PrintAttributes
+import android.print.PrintDocumentAdapter
+import android.print.PrintDocumentInfo
+import android.print.PrintManager
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.runtime.*
-import androidx.compose.ui.Modifier
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.LaunchedEffect
+import androidx.core.content.IntentCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.lifecycle.viewmodel.compose.viewModel
-import com.inkpdf.android.theme.inkColorScheme
-import com.inkpdf.android.ui.InkPdfRoot
-import com.inkpdf.android.viewmodel.MainViewModel
+import java.io.File
 
-class InkPdfApp : Application()
+class MainActivity : ComponentActivity(), Host {
+    private val app get() = (application as InkApplication).ink
 
-/**
- * Single-activity shell. The window is `adjustResize` (see manifest) and the
- * Compose root takes the IME inset, so the keyboard never covers the caret,
- * the format bar or the find bar. PDF intents (VIEW/SEND) are forwarded into
- * the same open pipeline as the file picker.
- */
-class MainActivity : ComponentActivity() {
+    private val opener = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) app.open(uri) else app.pickCancelled()
+    }
+    private val creator = registerForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) {
+        app.savePlaceChosen(it, folder = false)
+    }
+    private val folder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) {
+        app.savePlaceChosen(it, folder = true)
+    }
 
-    private var pendingUriState by mutableStateOf<Uri?>(null)
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
+    override fun onCreate(saved: Bundle?) {
+        super.onCreate(saved)
         enableEdgeToEdge()
-        pendingUriState = extractPdfUri(intent)
+        val restarted = saved != null && !app.ready
+        app.host = this
+        if (saved == null) open(intent) else if (restarted) app.restore()
         setContent {
-            val vm: MainViewModel = viewModel()
-            val theme = vm.theme
-            // system-bar visibility for the PC "fullscreen" (F11) adaptation
-            LaunchedEffect(vm.fullscreenUi, vm.presentation) {
-                val controller = WindowInsetsControllerCompat(window, window.decorView)
-                if (vm.fullscreenUi || vm.presentation) {
-                    controller.hide(WindowInsetsCompat.Type.systemBars())
-                    controller.systemBarsBehavior =
-                        WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                } else {
-                    controller.show(WindowInsetsCompat.Type.systemBars())
-                }
+            LaunchedEffect(app.theme, app.fullscreen, app.presenting) {
+                val bars = WindowCompat.getInsetsController(window, window.decorView)
+                bars.isAppearanceLightStatusBars = !app.theme.dark
+                bars.isAppearanceLightNavigationBars = !app.theme.dark
+                bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                val all = WindowInsetsCompat.Type.systemBars()
+                if (app.fullscreen || app.presenting) bars.hide(all) else bars.show(all)
             }
-            MaterialTheme(colorScheme = inkColorScheme(theme)) {
-                Surface(Modifier.fillMaxSize(), color = theme.dialogBg) {
-                    InkPdfRoot(
-                        vm = vm,
-                        pendingIntentUri = pendingUriState,
-                        onIntentConsumed = { pendingUriState = null },
-                    )
-                }
-            }
+            Screen(app)
         }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        setIntent(intent)
-        pendingUriState = extractPdfUri(intent)
+        open(intent)
     }
 
-    private fun extractPdfUri(intent: Intent?): Uri? {
-        if (intent == null) return null
-        val uri: Uri? = when (intent.action) {
+    private fun open(intent: Intent?) {
+        val uri = when (intent?.action) {
             Intent.ACTION_VIEW -> intent.data
-            Intent.ACTION_SEND -> {
-                if (android.os.Build.VERSION.SDK_INT >= 33) {
-                    intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
-                } else {
-                    @Suppress("DEPRECATION")
-                    intent.getParcelableExtra(Intent.EXTRA_STREAM)
-                }
-            }
+            Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
             else -> null
         }
-        return uri?.takeIf {
-            it.scheme == "content" || it.scheme == "file" || it.scheme == "android.resource"
+        if (uri != null) app.open(uri)
+    }
+
+    /** From here on Android may end the app without another word. */
+    override fun onStop() {
+        super.onStop()
+        app.link.send("pause")
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        if (app.host === this) app.host = null
+    }
+
+    /** Keys nobody wanted: the menu's shortcuts work wherever the focus is. */
+    override fun onKeyDown(code: Int, event: KeyEvent): Boolean =
+        app.shortcut(event, app.typing) || super.onKeyDown(code, event)
+
+    override fun pickPdf() = opener.launch(arrayOf("application/pdf"))
+    override fun createFile(name: String) = creator.launch(name)
+    override fun pickFolder() = folder.launch(null)
+    override fun leave() = finish()
+
+    override fun print(path: String, name: String) {
+        val manager = getSystemService(Context.PRINT_SERVICE) as PrintManager
+        manager.print(name, PdfPrinter(File(path), name), null)
+    }
+}
+
+/** Hands the finished PDF to Android's print dialog as it is. */
+private class PdfPrinter(private val file: File, private val name: String) : PrintDocumentAdapter() {
+    override fun onLayout(old: PrintAttributes?, new: PrintAttributes?, cancel: CancellationSignal?,
+                          callback: LayoutResultCallback, extras: Bundle?) {
+        if (cancel?.isCanceled == true) callback.onLayoutCancelled()
+        else callback.onLayoutFinished(PrintDocumentInfo.Builder(name)
+            .setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT).build(), old != new)
+    }
+
+    override fun onWrite(pages: Array<out PageRange>?, to: ParcelFileDescriptor, cancel: CancellationSignal?,
+                         callback: WriteResultCallback) {
+        try {
+            ParcelFileDescriptor.AutoCloseOutputStream(to).use { out -> file.inputStream().use { it.copyTo(out) } }
+            callback.onWriteFinished(arrayOf(PageRange.ALL_PAGES))
+        } catch (error: Exception) {
+            callback.onWriteFailed(error.message)
         }
     }
 }

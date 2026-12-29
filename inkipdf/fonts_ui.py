@@ -6,43 +6,10 @@ from pathlib import Path
 
 from PyQt6.QtGui import QFont, QFontDatabase, QFontMetricsF
 
+from .font_list import (CURATED_PRINT_FONTS, DEFAULT_HANDWRITING_FONTS,  # noqa: F401
+                        discover_handwriting_fonts, is_handwriting_name)
+
 _FAMILIES: dict[str, str] = {}
-_HANDWRITING_TAGS = (
-    "caveat", "patrick", "kalam", "homemade", "hand", "script",
-    "indie", "architect", "dancing", "permanent", "gochi", "shortstack",
-    "comic", "courgette", "marker", "pen", "write", "casual",
-)
-
-DEFAULT_HANDWRITING_FONTS = [
-    ("Kalam", "assets/fonts/Kalam-Regular.ttf"),
-    ("Caveat", "assets/fonts/Caveat-Variable.ttf"),
-    ("Patrick Hand", "assets/fonts/PatrickHand-Regular.ttf"),
-    ("Indie Flower", "assets/fonts/IndieFlower-Regular.ttf"),
-    ("Architects Daughter", "assets/fonts/ArchitectsDaughter-Regular.ttf"),
-    ("Handlee", "assets/fonts/Handlee-Regular.ttf"),
-    ("Gochi Hand", "assets/fonts/GochiHand-Regular.ttf"),
-    ("Short Stack", "assets/fonts/ShortStack-Regular.ttf"),
-    ("Comic Neue", "assets/fonts/ComicNeue-Regular.ttf"),
-    ("Courgette", "assets/fonts/Courgette-Regular.ttf"),
-    ("Dancing Script", "assets/fonts/DancingScript-Regular.ttf"),
-    ("Homemade Apple", "assets/fonts/HomemadeApple-Regular.ttf"),
-    ("Permanent Marker", "assets/fonts/PermanentMarker-Regular.ttf"),
-]
-
-CURATED_PRINT_FONTS = [
-    ("Inter", ("Inter-Regular.ttf",)),
-    ("Anthropic Sans", ("AnthropicSans-Regular.ttf",)),
-    ("Anthropic Serif", ("AnthropicSerif-Regular.ttf",)),
-    ("Anthropic Mono", ("AnthropicMono-Regular.ttf",)),
-    ("Rubik", ("Rubik-Regular.ttf",)),
-    ("Montserrat", ("Montserrat-Regular.ttf",)),
-    ("Noto Sans", ("NotoSans-Regular.ttf",)),
-    ("Noto Serif", ("NotoSerif-Regular.ttf",)),
-    ("DejaVu Sans", ("DejaVuSans.ttf",)),
-    ("DejaVu Serif", ("DejaVuSerif.ttf",)),
-]
-
-
 def register_font(fontfile: str | Path) -> str:
     key = str(fontfile)
     if key in _FAMILIES:
@@ -79,25 +46,11 @@ def make_font(family: str, pixel_size: float, bold: bool = False, italic: bool =
     return _match_pdf(font)
 
 
-def is_handwriting_name(name: str) -> bool:
-    low = name.lower()
-    return any(tag in low for tag in _HANDWRITING_TAGS)
-
-
-_DISCOVERED: list[tuple[str, str]] | None = None
 _METRICS: dict[tuple[str, bool, bool], QFontMetricsF] = {}
 _FONTS_100: dict[tuple[str, bool, bool], QFont] = {}
 _FONTS: dict[tuple[str, int, bool, bool], QFont] = {}
 _ADVANCES: dict[tuple[str, str, bool, bool], float] = {}
 _WIDTHS: dict[tuple[str, str, float, bool, bool], float] = {}
-
-
-def discover_handwriting_fonts() -> list[tuple[str, str]]:
-    """Cached font list; scanning system font directories is slow so do it once."""
-    global _DISCOVERED
-    if _DISCOVERED is None:
-        _DISCOVERED = _scan_fonts()
-    return list(_DISCOVERED)
 
 
 def scaled_font_100(family: str, bold: bool = False, italic: bool = False) -> QFont:
@@ -192,48 +145,3 @@ def cached_font(family: str, pixel_size: float, bold: bool = False, italic: bool
         font = make_font(family, pixel_size, bold=b, italic=it)
         _FONTS[key] = font
     return font
-
-
-def _scan_fonts() -> list[tuple[str, str]]:
-    """Bundled handwriting fonts first, then user handwriting fonts and curated print fonts."""
-    found: list[tuple[str, str]] = []
-    seen_paths: set[str] = set()
-    root = Path(__file__).resolve().parent
-    for family, rel in DEFAULT_HANDWRITING_FONTS:
-        path = (root / rel).resolve()
-        if path.exists() and str(path) not in seen_paths:
-            found.append((family, str(path)))
-            seen_paths.add(str(path))
-    fonts_dir = root / "assets" / "fonts"
-    if fonts_dir.exists():
-        for path in sorted(fonts_dir.glob("*.ttf")):
-            resolved = str(path.resolve())
-            if resolved not in seen_paths:
-                label = path.stem.replace("-Regular", "").replace("-Variable", "").replace("-", " ")
-                found.append((label, resolved))
-                seen_paths.add(resolved)
-    user_dir = Path.home() / ".local" / "share" / "fonts"
-    sys_dirs = [user_dir, Path("/usr/share/fonts")]
-    if user_dir.exists():
-        for path in sorted(user_dir.rglob("*.ttf")):
-            resolved = str(path.resolve())
-            if is_handwriting_name(path.name) and resolved not in seen_paths:
-                found.append((path.stem.replace("-", " "), resolved))
-                seen_paths.add(resolved)
-    # Also discover clean print fonts for users who want crisp typed answers
-    file_index: dict[str, str] = {}
-    for d in sys_dirs:
-        if d.exists():
-            try:
-                for p in d.rglob("*.ttf"):
-                    file_index.setdefault(p.name.lower(), str(p.resolve()))
-            except OSError:
-                pass
-    for label, filenames in CURATED_PRINT_FONTS:
-        for fn in filenames:
-            match = file_index.get(fn.lower())
-            if match and match not in seen_paths:
-                found.append((label, match))
-                seen_paths.add(match)
-                break
-    return found

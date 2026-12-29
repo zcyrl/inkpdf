@@ -19,3 +19,4 @@ android-app/local.properties
 *.apk
 *.jks
 *.keystore
+android-app/engine/

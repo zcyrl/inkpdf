@@ -1,0 +1,63 @@
+# Builds the Android app together with its PDF engine. The engine is slow to
+# compile, so it is kept and only rebuilt when its scripts change.
+name: Android
+
+on:
+  push:
+    paths:
+      - 'android-app/**'
+      - 'inkipdf/**'
+      - '.github/workflows/android.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - name: Look for a compiled engine
+        id: engine
+        uses: actions/cache/restore@v6
+        with:
+          path: android-app/engine
+          key: engine-${{ hashFiles('android-app/tools/build_engine.sh', 'android-app/tools/patch_pymupdf.py') }}
+      - name: Compile the engine
+        if: steps.engine.outputs.cache-hit != 'true'
+        run: |
+          python -m pip install --quiet uv
+          android-app/tools/build_engine.sh build
+      - name: Keep the engine
+        if: steps.engine.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: android-app/engine
+          key: ${{ steps.engine.outputs.cache-primary-key }}
+
+      - name: Build the app
+        working-directory: android-app
+        run: INKPDF_PYTHON=$(command -v python) ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
+      - uses: actions/upload-artifact@v7
+        with:
+          name: inkpdf-android
+          path: android-app/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 5
+      - name: Lint
+        working-directory: android-app
+        run: INKPDF_PYTHON=$(command -v python) ./gradlew --no-daemon :app:lintDebug
