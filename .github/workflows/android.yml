@@ -61,3 +61,40 @@ jobs:
       - name: Lint
         working-directory: android-app
         run: INKPDF_PYTHON=$(command -v python) ./gradlew --no-daemon :app:lintDebug
+
+  # Installs the app on a virtual phone, opens a PDF, writes on it and saves.
+  # This Android version can run ARM apps on GitHub's Intel machines.
+  try:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v8
+        with:
+          name: inkpdf-android
+      - name: Prepare the virtual phone
+        run: |
+          python -m pip install --quiet pymupdf==2.1
+          python tests/make_samples.py
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Try the app
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 30
+          target: google_apis
+          arch: x86_64
+          profile: pixel_5
+          disable-animations: true
+          script: python android-app/tools/try_app.py app-debug.apk screenshots
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: screenshots
+          path: screenshots
+          retention-days: 5

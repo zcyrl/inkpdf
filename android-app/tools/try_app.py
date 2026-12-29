@@ -1,0 +1,146 @@
+"""Try the built app on a phone or emulator: open a PDF, write on it, save.
+
+    python android-app/tools/try_app.py <apk> <output folder>
+
+Presses the buttons by their labels, keeps a screenshot of every step and
+finally looks for the written words in the PDF on the phone. Needs adb and
+PyMuPDF. The PDF is the app's own private copy; no other files are touched.
+"""
+
+from __future__ import annotations
+
+import re
+import subprocess
+import sys
+import time
+import xml.etree.ElementTree as ElementTree
+from pathlib import Path
+
+import pymupdf
+
+APP = "com.inkpdf.android"
+SAMPLE = Path(__file__).resolve().parents[2] / "tests/samples/a_dotted_text.pdf"
+WORDS = "Hello phone"
+
+apk, out = Path(sys.argv[1]), Path(sys.argv[2])
+out.mkdir(parents=True, exist_ok=True)
+shots = 0
+
+
+def adb(*args: str, data: bytes | None = None, check: bool = True) -> bytes:
+    done = subprocess.run(["adb", *args], input=data, capture_output=True, timeout=300)
+    if check and done.returncode:
+        raise RuntimeError(f"adb {' '.join(args)}: {(done.stdout + done.stderr).decode(errors='replace')}")
+    return done.stdout
+
+
+def shell(command: str) -> str:
+    return adb("shell", command).decode(errors="replace")
+
+
+def shot(name: str) -> None:
+    global shots
+    shots += 1
+    (out / f"{shots:02d}-{name}.png").write_bytes(adb("exec-out", "screencap", "-p"))
+    print(f"  screenshot {name}", flush=True)
+
+
+def screen() -> list[dict[str, str]]:
+    adb("shell", "uiautomator dump /sdcard/window.xml", check=False)
+    try:
+        root = ElementTree.fromstring(adb("exec-out", "cat", "/sdcard/window.xml", check=False))
+    except ElementTree.ParseError:
+        return []
+    return [node.attrib for node in root.iter("node")]
+
+
+def running() -> bool:
+    return bool(adb("shell", f"pidof {APP}", check=False).strip())
+
+
+def wait_for(label: str, seconds: float) -> dict[str, str]:
+    """The enabled button or text with this label, once it is on the screen."""
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        for node in screen():
+            if label in (node.get("content-desc"), node.get("text")) and node.get("enabled") == "true":
+                return node
+        if not running():
+            raise RuntimeError(f"The app stopped while waiting for {label!r}")
+        time.sleep(1)
+    raise RuntimeError(f"{label!r} did not appear within {seconds:.0f} s")
+
+
+def tap(x: int, y: int) -> None:
+    shell(f"input tap {x} {y}")
+
+
+def press(label: str, seconds: float = 30) -> None:
+    left, top, right, bottom = map(int, re.findall(r"\d+", wait_for(label, seconds)["bounds"]))
+    print(f"press {label}", flush=True)
+    tap((left + right) // 2, (top + bottom) // 2)
+    time.sleep(2)
+
+
+def try_app() -> None:
+    print(shell("getprop ro.product.cpu.abilist").strip(), flush=True)
+    adb("install", "-r", str(apk))
+    inside = f"/data/data/{APP}/files/try"
+    shell(f"run-as {APP} mkdir -p {inside}")
+    adb("push", str(SAMPLE), "/data/local/tmp/try.pdf")
+    shell(f"cat /data/local/tmp/try.pdf | run-as {APP} sh -c 'cat > {inside}/try.pdf'")
+    adb("logcat", "-c")
+
+    began = time.monotonic()
+    shell(f"am start -W -a android.intent.action.VIEW -t application/pdf "
+          f"-d file://{inside}/try.pdf -n {APP}/.MainActivity")
+    time.sleep(3)
+    shot("starting")
+    wait_for("Save", 240)
+    print(f"open after {time.monotonic() - began:.0f} s", flush=True)
+    time.sleep(10)
+    shot("opened")
+
+    press("Write")
+    width, height = map(int, re.findall(r"\d+", shell("wm size"))[-2:])
+    tap(width // 2, height // 2)
+    time.sleep(4)
+    shot("keyboard")
+    shell("input text '" + WORDS.replace(" ", "%s") + "'")
+    time.sleep(5)
+    shot("written")
+    press("Save")
+    time.sleep(8)
+    shot("saved")
+
+    for button in ("Sidebar", "Menu", "Settings"):
+        try:
+            press(button)
+            shot(button.lower())
+        except RuntimeError as problem:
+            print(problem, flush=True)      # off the edge of a narrow bar
+        shell("input keyevent BACK")
+        time.sleep(2)
+
+    saved = out / "saved.pdf"
+    saved.write_bytes(adb("exec-out", "run-as", APP, "cat", f"{inside}/try.pdf"))
+    with pymupdf.open(saved) as pdf:
+        text = " ".join(" ".join(page.get_text().split()) for page in pdf)
+    if WORDS not in text:
+        raise RuntimeError(f"{WORDS!r} is not in the saved PDF")
+    print("The written words are in the saved PDF.", flush=True)
+
+
+try:
+    try_app()
+    failed = None
+except Exception as problem:  # noqa: BLE001 - the pictures and the log are wanted either way
+    failed = str(problem)
+    shot("failed")
+log = adb("logcat", "-d", check=False).decode(errors="replace")
+(out / "logcat.txt").write_text(log)
+trouble = [line for line in log.splitlines()
+           if re.search(r"FATAL EXCEPTION| E InkPDF|python\.stderr|E AndroidRuntime|Fatal signal", line)]
+print("\n".join(trouble[:80]))
+if failed or trouble:
+    sys.exit(f"FAILED: {failed or 'see the errors above'}")
