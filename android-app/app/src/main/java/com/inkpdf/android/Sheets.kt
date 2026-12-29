@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -37,6 +38,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -116,7 +118,8 @@ fun MenuSheet(title: String, entries: List<Entry>, close: () -> Unit, pick: (Ent
             Words(path.lastOrNull()?.title ?: title, Modifier.padding(8.dp, 6.dp), size = 16.sp,
                 weight = FontWeight.SemiBold)
         }
-        LazyColumn {
+        // Every level starts at its own top.
+        LazyColumn(state = key(path.size) { rememberLazyListState() }) {
             items(shown) { entry ->
                 if (entry.title.isEmpty()) {
                     Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 5.dp).height(1.dp)

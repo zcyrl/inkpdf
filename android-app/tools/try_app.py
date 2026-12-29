@@ -82,6 +82,22 @@ def press(label: str, seconds: float = 30) -> None:
     time.sleep(2)
 
 
+def pick(label: str) -> None:
+    """Presses a menu entry, scrolling down to it first if needed."""
+    width, height = size()
+    for _ in range(6):
+        if any(label == node.get("text") for node in screen()):
+            break
+        shell(f"input swipe {width // 2} {height * 8 // 10} {width // 2} {height * 5 // 10} 800")
+        time.sleep(2)
+    press(label)
+
+
+def size() -> tuple[int, int]:
+    width, height = map(int, re.findall(r"\d+", shell("wm size"))[-2:])
+    return width, height
+
+
 def back() -> None:
     shell("input keyevent BACK")
     time.sleep(2)
@@ -107,7 +123,7 @@ def try_app() -> None:
     shot("opened")
 
     press("Write")
-    width, height = map(int, re.findall(r"\d+", shell("wm size"))[-2:])
+    width, height = size()
     tap(width // 2, height // 2)
     time.sleep(4)
     shot("keyboard")
@@ -122,13 +138,16 @@ def try_app() -> None:
     shot("sidebar")
     back()                                  # closes the panel, not the keyboard
     shot("sidebar-closed")
-    for entry in ("Menu", "View", "Theme"):
-        press(entry)
-        shot(entry.lower())
-    press("Dark Mocha")
+    press("Menu")
+    shot("menu")
+    pick("View")
+    pick("Theme")
+    shot("theme")
+    pick("Dark Mocha")
     shot("dark")
-    for entry in ("Menu", "Help", "Settings…"):
-        press(entry)
+    press("Menu")
+    pick("Help")
+    pick("Settings…")
     shot("settings")
     back()
 
