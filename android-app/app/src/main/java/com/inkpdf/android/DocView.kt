@@ -451,14 +451,15 @@ class DocView(context: Context, private val app: InkApp, private val reading: Bo
         return Spot(page, (at[0] - box.x) / scale(doc), (at[1] - box.y) / scale(doc))
     }
 
-    private fun pointer(phase: String, x: Float, y: Float, tap: Boolean = false) {
+    private fun pointer(phase: String, x: Float, y: Float, tap: Boolean = false, held: Boolean = false) {
         val at = spot(x, y)
-        app.link.send("pointer", "phase" to phase, "page" to at.page, "x" to at.x, "y" to at.y, "tap" to tap)
+        app.link.send("pointer", "phase" to phase, "page" to at.page, "x" to at.x, "y" to at.y, "tap" to tap,
+            "held" to held)
     }
 
-    private fun press(phase: String, x: Float, y: Float) {
+    private fun press(phase: String, x: Float, y: Float, held: Boolean = false) {
         pressed = true
-        pointer(phase, x, y)
+        pointer(phase, x, y, held = held)
     }
 
     private fun lift(x: Float, y: Float) {
@@ -483,7 +484,7 @@ class DocView(context: Context, private val app: InkApp, private val reading: Bo
         // Holding picks a word where words can be picked; elsewhere it only
         // opens the menu, and must not start an answer or a mark.
         val word = typing.active && grabs(downX, downY)
-        if (word) press("double", downX, downY) else if (app.tool == "select") press("down", downX, downY)
+        if (word) press("double", downX, downY) else if (app.tool == "select") press("down", downX, downY, held = true)
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -508,9 +509,12 @@ class DocView(context: Context, private val app: InkApp, private val reading: Bo
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
                 removeCallbacks(longPress)
-                // A second finger always scrolls and zooms; a mark begun by
-                // the first one ends here, or never starts.
-                lift(lastX, lastY)
+                // A second finger always scrolls and zooms. What the first one
+                // drew just before was the start of the pinch, not a mark.
+                if (pressed && role == Role.TOOL && app.tool in DRAG_TOOLS && event.eventTime - event.downTime < 400) {
+                    pressed = false
+                    pointer("cancel", lastX, lastY)
+                } else lift(lastX, lastY)
                 role = Role.PINCH
                 startPinch(event, -1)
             }

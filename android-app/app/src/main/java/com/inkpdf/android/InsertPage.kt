@@ -92,7 +92,7 @@ fun InsertPageSheet(ask: JSONObject, cancel: () -> Unit, done: (Any?) -> Unit) {
         }
         return
     }
-    SheetFrame(cancel) {
+    SheetFrame(cancel, keep = true) {
         Words("Add fresh paper to this document", Modifier.padding(4.dp), size = 16.sp, weight = FontWeight.SemiBold)
         Preview(paper)
         FormRow("Position") {

@@ -34,6 +34,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -71,13 +72,17 @@ import java.io.File
 import java.util.Locale
 import org.json.JSONObject
 
-/** Everything that opens over the page comes up from the bottom, in reach of a thumb. */
+/**
+ * Everything that opens over the page comes up from the bottom, in reach of a
+ * thumb. With ``keep`` a tap beside it does not throw away what was typed.
+ */
 @Composable
-fun SheetFrame(close: () -> Unit, scroll: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
+fun SheetFrame(close: () -> Unit, scroll: Boolean = true, keep: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     val ink = LocalInk.current
     val quiet = remember { MutableInteractionSource() }
     Box(
-        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.38f)).clickable(quiet, null, onClick = close)
+        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.38f))
+            .clickable(quiet, null) { if (!keep) close() }
             .statusBarsPadding(),
         contentAlignment = Alignment.BottomCenter,
     ) {
@@ -112,6 +117,7 @@ fun MenuSheet(title: String, entries: List<Entry>, close: () -> Unit, pick: (Ent
     val ink = LocalInk.current
     val path = remember(entries) { mutableStateListOf<Entry>() }
     val shown = path.lastOrNull()?.children ?: entries
+    BackHandler(path.isNotEmpty()) { path.removeAt(path.lastIndex) }
     SheetFrame(close, scroll = false) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (path.isNotEmpty()) BarButton("Back", text = "‹") { path.removeAt(path.lastIndex) }
@@ -187,7 +193,7 @@ fun AskSheet(app: InkApp, ask: JSONObject) {
 }
 
 @Composable
-private fun TextSheet(ask: JSONObject, cancel: () -> Unit, done: (String) -> Unit) = SheetFrame(cancel) {
+private fun TextSheet(ask: JSONObject, cancel: () -> Unit, done: (String) -> Unit) = SheetFrame(cancel, keep = true) {
     var text by remember(ask) { mutableStateOf(ask.optString("text")) }
     val secret = ask.optBoolean("secret")
     val multi = ask.optBoolean("multiline")
@@ -286,7 +292,7 @@ fun ColorSheet(title: String, start: String, cancel: () -> Unit, done: (String) 
 }
 
 @Composable
-private fun FormSheet(ask: JSONObject, cancel: () -> Unit, done: (Any?) -> Unit) = SheetFrame(cancel) {
+private fun FormSheet(ask: JSONObject, cancel: () -> Unit, done: (Any?) -> Unit) = SheetFrame(cancel, keep = true) {
     val fields = remember(ask) { ask.getJSONArray("fields").objects() }
     val values = remember(ask) {
         mutableStateMapOf<String, Any>().apply {
@@ -487,6 +493,7 @@ private val TOUCHES = listOf(
     "Tap a line (Write)" to "Start writing there, or re-open an answer",
     "Tap your writing (Select)" to "Select it; drag to move, double-tap to edit",
     "Hold on text (Select)" to "Select words; keep dragging for more",
+    "Hold on a drawing (Select)" to "Drag to move it, or let go for its menu",
     "Double-tap (Scroll)" to "Zoom in, and back to the page width",
     "Tap the pen or marker again" to "Colours and widths",
     "Hold a thumbnail" to "Insert, delete or select pages",

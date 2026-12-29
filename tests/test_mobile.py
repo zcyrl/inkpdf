@@ -80,7 +80,7 @@ def test_same_steps_give_the_same_answers_as_the_desktop(app, tmp_path) -> None:
             assert a[2] == (pytest.approx(b[2], abs=0.35) if b[2] > 500 else b[2]), (part, a, b)
 
 
-@pytest.mark.parametrize("scenario", ["marks_and_undo", "pages", "edit_and_reopen", "keyboard"])
+@pytest.mark.parametrize("scenario", ["marks_and_undo", "pages", "edit_and_reopen", "keyboard", "fingers"])
 def test_phone(scenario, app, tmp_path) -> None:  # noqa: F811
     pdf = tmp_path / "phone" / "exam.pdf"
     pdf.parent.mkdir()

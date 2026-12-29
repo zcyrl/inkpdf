@@ -199,20 +199,20 @@ private fun BoxScope.Workspace(app: InkApp, wide: Dp, high: Dp) {
         }
     }
 
-    // The keyboard makes room for the panel and the menus, and comes back after them.
-    // Sheets with a text field are not among them: they need it themselves.
-    val covered = app.panelOpen || when (app.sheet) {
-        is Sheet.Menu, Sheet.Settings, Sheet.InkStyle, Sheet.Shortcuts -> true
-        else -> false
-    }
+    // The keyboard makes room for whatever opens over the page, and comes back to
+    // the text afterwards. Sheets with a text field take it over themselves.
+    val sheet = app.sheet
+    val ask = app.ask?.takeIf { it.getString("kind") !in setOf("save_file", "folder") }
+    val covered = app.panelOpen || sheet != null || ask != null
+    val types = sheet is Sheet.Number || sheet == Sheet.Palette || ask?.getString("kind") in setOf("text", "number")
     var lowered by remember { mutableStateOf(false) }
-    LaunchedEffect(covered) {
+    LaunchedEffect(covered, types) {
         if (covered && writing && app.typing) {
             lowered = true
-            app.writer?.hide()
+            if (!types) app.writer?.hide()
         } else if (!covered && lowered) {
             lowered = false
-            if (app.typing && app.sheet == null) app.writer?.show()
+            if (app.typing) app.writer?.show()
         }
     }
 
@@ -234,15 +234,14 @@ private fun BoxScope.Workspace(app: InkApp, wide: Dp, high: Dp) {
     BackHandler(app.findOpen) { app.closeFind() }
     BackHandler(app.panelOpen) { app.panelOpen = false }
 
-    val sheet = app.sheet
+    // The handler registered last comes first, so menus can go back one level.
     if (sheet != null) {
-        AppSheet(app, sheet)
         BackHandler { app.sheet = null }
+        AppSheet(app, sheet)
     }
-    val ask = app.ask
-    if (ask != null && ask.getString("kind") !in setOf("save_file", "folder")) {
-        AskSheet(app, ask)
+    if (ask != null) {
         BackHandler { app.reply(null) }
+        AskSheet(app, ask)
     }
 }
 

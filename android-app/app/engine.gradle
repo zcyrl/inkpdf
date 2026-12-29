@@ -15,7 +15,7 @@ project.sync { copy ->
     copy.into sources
 }
 
-android.defaultConfig.ndk.abiFilters 'arm64-v8a'
+android.defaultConfig.ndk.abiFilters(wheel.name.contains('x86_64') ? 'x86_64' : 'arm64-v8a')
 
 chaquopy {
     defaultConfig {

@@ -19,8 +19,19 @@ concurrency:
 
 jobs:
   build:
+    name: build ${{ matrix.abi }}
     runs-on: ubuntu-24.04
     timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        # Phones are arm64. The other one only runs on virtual phones, where it
+        # needs no translation, so it can be tried on any Android version.
+        include:
+          - { abi: arm64_v8a, artifact: inkpdf-android }
+          - { abi: x86_64, artifact: inkpdf-virtual-phone-only }
+    env:
+      INKPDF_ABI: ${{ matrix.abi }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -37,7 +48,7 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: android-app/engine
-          key: engine-${{ hashFiles('android-app/tools/build_engine.sh', 'android-app/tools/patch_pymupdf.py') }}
+          key: engine-${{ matrix.abi }}-${{ hashFiles('android-app/tools/build_engine.sh', 'android-app/tools/patch_pymupdf.py') }}
       - name: Compile the engine
         if: steps.engine.outputs.cache-hit != 'true'
         run: |
@@ -55,20 +66,33 @@ jobs:
         run: INKPDF_PYTHON=$(command -v python) ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
       - uses: actions/upload-artifact@v7
         with:
-          name: inkpdf-android
+          name: ${{ matrix.artifact }}
           path: android-app/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 5
       - name: Lint
+        if: matrix.abi == 'arm64_v8a'
         working-directory: android-app
         run: INKPDF_PYTHON=$(command -v python) ./gradlew --no-daemon :app:lintDebug
 
-  # Installs the app on a virtual phone, opens a PDF, writes on it and saves.
-  # Android 15 can run ARM apps on GitHub's Intel machines. Android 13 cannot,
+  # Uses the app on virtual phones: android-app/tools/try_app.py says how.
+  # Android 15 can run the ARM app on GitHub's Intel machines. Android 13 cannot,
   # and Android 11 stops at an ordinary instruction it does not know.
   try:
+    name: try ${{ matrix.part }} on ${{ matrix.api }}
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [35]
+        app: [inkpdf-android]
+        part: [basics, tools, writing, menus-1, menus-2, files, big, life]
+        include:
+          - { api: 26, app: inkpdf-virtual-phone-only, part: basics writing }
+          - { api: 30, app: inkpdf-virtual-phone-only, part: basics tools files }
+          - { api: 36, app: inkpdf-virtual-phone-only, part: basics tools life }
+          - { api: 36, app: inkpdf-virtual-phone-only, part: big }
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -76,7 +100,7 @@ jobs:
           python-version: '3.13'
       - uses: actions/download-artifact@v8
         with:
-          name: inkpdf-android
+          name: ${{ matrix.app }}
       - name: Prepare the virtual phone
         run: |
           python -m pip install --quiet pymupdf==2.1
@@ -87,7 +111,7 @@ jobs:
       - name: Try the app
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
-          api-level: 35
+          api-level: ${{ matrix.api }}
           target: google_apis
           arch: x86_64
           profile: pixel_5
@@ -97,10 +121,12 @@ jobs:
           # The home screen is slow here, and its complaints would cover the app.
           script: |
             adb shell settings put global hide_error_dialogs 1
-            python android-app/tools/try_app.py app-debug.apk screenshots
+            python android-app/tools/try_app.py app-debug.apk screenshots ${{ matrix.part }}
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: screenshots
-          path: screenshots
+          name: screenshots-${{ matrix.api }}-${{ matrix.part }}
+          path: |
+            screenshots
+            !screenshots/made
           retention-days: 5

@@ -35,6 +35,26 @@ _SEPIA = np.array([[0.393, 0.769, 0.189], [0.349, 0.686, 0.168], [0.272, 0.534, 
                   dtype=np.float32)
 
 
+_TEXT_MARKS = {"Highlight", "Underline", "StrikeOut", "Squiggly"}
+# The shared hints talk about a mouse and keys.
+_PHONE_WORDS = (
+    ("Select: click typed text to select/move/resize · Double-click typed text to edit · "
+     "Drag PDF text to select", "Select: tap your writing to move or change it, double-tap to edit · "
+     "Hold PDF text to select it"),
+    ("drag to move, double-click to edit, Del to delete, or use toolbar to change font/size/color",
+     "drag to move, double-tap to edit"),
+    ("Scroll: drag to pan · two fingers or wheel also scroll", "Scroll: pinch or double-tap to zoom"),
+    ("drag with the mouse, Esc to stop", "drag with a finger or pen"),
+    ("; Esc to stop", ""),
+    ("Esc finishes the answer (Esc again to leave Write)", "Back finishes the answer"),
+    ("Esc saves it", "Back saves it"),
+    ("Enter commits, Esc cancels.", "Enter saves it, Back cancels."),
+    ("Ctrl+Z undoes", "Undo brings it back"),
+    ("(Ctrl+Z to undo)", "(Undo brings it back)"),
+    ("double-click", "double-tap"), ("click", "tap"), ("Click", "Tap"),
+)
+
+
 def _json(value: Any) -> Any:
     if isinstance(value, (set, frozenset)):
         return sorted(value)
@@ -118,6 +138,9 @@ class MobileTab(DocumentTab):
         # Android prints PDF files, so hand it a flattened one.
         self.worker.submit("save", doc_id=self.doc_id, path=str(self.main.print_path),
                            ops=[op.to_dict() for op in self.undo.ops], flatten=True, is_copy=True)
+
+    def ocr_current_page(self) -> None:
+        self.message("OCR works only in the desktop app")
 
     def copy_page_image(self) -> None:
         page = self.view.current_page
@@ -229,6 +252,8 @@ class MobileMain(MainActions):
 
     # -- what the shared code expects from a main window -----------------
     def flash(self, text: str) -> None:
+        for desktop, phone in _PHONE_WORDS:
+            text = text.replace(desktop, phone)
         self._send({"type": "flash", "text": text})
 
     def current_tab(self) -> MobileTab | None:
@@ -386,7 +411,8 @@ class MobileMain(MainActions):
             self.current.view.moved(page, zoom, fit, visible)
 
     def _get_pointer(self, phase: str, page: int | None = None, x: float = 0.0,
-                     y: float = 0.0, tap: bool = False, modifiers: int = 0) -> None:
+                     y: float = 0.0, tap: bool = False, modifiers: int = 0,
+                     held: bool = False) -> None:
         tab = self.current
         if tab is None or not tab.opened_ok or not tab.view._enabled:
             return
@@ -394,7 +420,12 @@ class MobileMain(MainActions):
         tool = tab.tool
         if tool.name == "scroll" and phase in {"down", "move", "double"}:
             return      # the screen scrolls by itself; only links matter here
-        if phase == "down":
+        if phase == "cancel":
+            self._cancel_mark(tool)
+        elif phase == "down":
+            mark = tab.annotation_at(page, x, y) if held and page is not None else None
+            if mark is not None and mark["subtype"] not in _TEXT_MARKS:
+                modifiers |= 4      # holding a drawing moves it, like Alt on the desktop
             tool.mouse_press(page, point, PointerEvent(True, modifiers))
         elif phase == "move":
             tool.mouse_move(page, point, PointerEvent(True, modifiers))
@@ -408,6 +439,15 @@ class MobileMain(MainActions):
                 link = tab.view.link_at(page, x, y)
                 if link is not None:
                     tab.view.activate_link(link)
+
+    def _cancel_mark(self, tool: Any) -> None:
+        """The finger that drew was the first one of a pinch: forget its mark."""
+        if tool.name == "eraser":
+            tool.mouse_release(None, None, PointerEvent(False, 0))    # may have hit something
+            return
+        tool.deactivate()
+        tool.page = None
+        self.current.view.clear_selection()
 
     def _get_key(self, key: str = "", text: str = "", modifiers: int = 0,
                  clipboard: str | None = None) -> None:
@@ -487,6 +527,8 @@ class MobileMain(MainActions):
         elif what == "bookmark_add":
             side.bookmark_add_requested.emit()
         else:
+            if what == "thumbnail" and value not in tab._thumb_queue:
+                tab._thumb_requested.discard(value)     # the screen let go of it
             {"page": side.page_requested, "delete_pages": side.pages_delete_requested,
              "thumbnail": side.thumbnail_needed, "bookmark_remove": side.bookmark_remove_requested,
              "search": side.search_hit_activated, "annotation": side.annotation_activated,

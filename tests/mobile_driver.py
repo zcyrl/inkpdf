@@ -308,6 +308,43 @@ def scenario_keyboard(phone: Phone, pdf: Path) -> object:
     return "ok"
 
 
+def scenario_fingers(phone: Phone, pdf: Path) -> object:
+    """What only fingers do: pinch while drawing, hold to move or select."""
+    phone.open(pdf)
+    for tool in ("draw", "highlight", "rect", "snapshot"):
+        phone.command("tool", tool)
+        phone.send("pointer", phase="down", page=0, x=100, y=67)
+        for x in (110, 130, 150):
+            phone.send("pointer", phase="move", page=0, x=x, y=67)
+        phone.send("pointer", phase="cancel", page=0, x=150, y=67)
+        phone.send("pointer", phase="move", page=0, x=180, y=67)
+        phone.settle()
+        assert phone.ops() == [] and phone.last("status")["tool"] == tool, tool
+        assert not phone.last("status")["selection"], tool
+    phone.command("tool", "rect")
+    phone.drag(0, (100, 700), (180, 740))
+    before = phone.ops()[-1]["data"]["rect"]
+    phone.command("tool", "select")
+    phone.send("pointer", phase="down", page=0, x=100, y=720, held=True)
+    phone.send("pointer", phase="move", page=0, x=150, y=690)
+    phone.send("pointer", phase="up", page=0, x=150, y=690)
+    phone.settle()
+    after = next(iter(api._main.current._active_annotation_map().values()))["data"]["rect"]
+    assert abs(after[0] - before[0] - 50) < 1 and abs(after[1] - before[1] + 30) < 1, (before, after)
+    # Selected PDF text arrives where the screen looks for it, with a menu.
+    mark = len(phone.events)
+    phone.send("pointer", phase="down", page=0, x=100, y=67, held=True)
+    phone.send("pointer", phase="up", page=0, x=100, y=67)
+    phone.settle()
+    assert any(e["type"] == "page" and e.get("selected") for e in phone.events[mark:])
+    phone.send("pointer", phase="menu", page=0, x=100, y=67)
+    menu = phone.wait("ask", mark, kind="menu")
+    assert any("opy" in item.get("text", "") for item in menu["items"]), menu
+    hints = [e["text"] for e in phone.events if e["type"] == "flash"]
+    assert not [h for h in hints if any(w in h for w in ("mouse", "Esc", "lick", "Ctrl"))], hints
+    return "ok"
+
+
 def main() -> None:
     name, pdf = sys.argv[1], Path(sys.argv[2])
     phone = Phone(pdf.parent)

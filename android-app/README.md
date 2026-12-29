@@ -37,6 +37,10 @@ with your own before installing it over an earlier version.
 The first drives the phone's logic without PyQt6. The second checks that Kotlin
 and Python use the same message names.
 
+`python android-app/tools/try_app.py <apk> <folder> [part ...]` uses the built app
+on a phone or emulator, looks into the PDFs it saves and leaves screenshots.
+GitHub runs all of its parts on Android 8 to 16 after each build.
+
 ## Different from the desktop
 
 - OCR is missing: Tesseract is not available on the phone.

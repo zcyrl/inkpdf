@@ -8,7 +8,15 @@
 # The result goes to android-app/engine/. The next Gradle build then includes
 # the engine (see app/engine.gradle). Needs uv, unzip and a C compiler.
 # GitHub runs the same script: .github/workflows/android.yml.
+# INKPDF_ABI=x86_64 builds it for virtual phones on Intel computers instead.
 set -euo pipefail
+
+abi=${INKPDF_ABI:-arm64_v8a}
+case $abi in
+    arm64_v8a) triplet=aarch64-linux-android ;;
+    x86_64) triplet=x86_64-linux-android ;;
+    *) echo "Unknown INKPDF_ABI $abi" >&2; exit 2 ;;
+esac
 
 app=$(cd "$(dirname "$0")/.." && pwd)
 work=${INKPDF_ENGINE_WORK:-${XDG_CACHE_HOME:-$HOME/.cache}/inkpdf-engine}
@@ -91,11 +99,11 @@ case $1 in
 esac
 SCRIPT
     chmod +x "$work/python-config"
-    libcxx=$(echo "$ndk"/toolchains/llvm/prebuilt/*/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so)
+    libcxx=$(echo "$ndk"/toolchains/llvm/prebuilt/*/sysroot/usr/lib/$triplet/libc++_shared.so)
 
     # No Tesseract: it would add its language data, and OCR is desktop-only.
     export ANDROID_HOME=$sdk
-    export CIBW_PLATFORM=android CIBW_ARCHS=arm64_v8a CIBW_BUILD='cp313-*' CIBW_TEST_SKIP='*'
+    export CIBW_PLATFORM=android CIBW_ARCHS=$abi CIBW_BUILD='cp313-*' CIBW_TEST_SKIP='*'
     export CIBW_REPAIR_WHEEL_COMMAND='cp {wheel} {dest_dir}'
     export CIBW_ENVIRONMENT="ANDROID_API_LEVEL=26 PYMUPDF_SETUP_MUPDF_TESSERACT=0
         PYMUPDF_SETUP_PY_LIMITED_API=0 PYMUPDF_SETUP_MUPDF_BUILD=$work/mupdf
@@ -103,12 +111,12 @@ SCRIPT
     (cd "$work/source" && uvx cibuildwheel@4.4.0 --output-dir "$work/wheels" .)
 
     rm -f "$app"/engine/*.whl
-    cp "$work"/wheels/*android*arm64_v8a.whl "$app/engine/"
+    cp "$work"/wheels/*android*"$abi".whl "$app/engine/"
     ls -lh "$app/engine"
 }
 
 case ${1:-} in
     fetch) fetch ;;
     build) build ;;
-    *) sed -n '2,11s/^# \{0,1\}//p' "$0"; exit 2 ;;
+    *) sed -n '2,12s/^# \{0,1\}//p' "$0"; exit 2 ;;
 esac

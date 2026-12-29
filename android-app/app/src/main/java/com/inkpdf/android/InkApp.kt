@@ -26,6 +26,7 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import kotlin.math.abs
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -259,7 +260,12 @@ class InkApp(private val context: Application) : EngineListener {
                 orders.entries.removeAll { it.value.doc == doc.id && it.value.page == page }
                 doc.view?.pictureChanged(retry = true)
             }
-            "thumbnail" -> if (picture != null) thumbnails[event.getInt("page")] = picture.asImageBitmap()
+            "thumbnail" -> if (picture != null) {
+                val page = event.getInt("page")
+                thumbnails[page] = picture.asImageBitmap()
+                // Half a megabyte each: a long book must not fill the memory.
+                if (thumbnails.size > 120) thumbnails.keys.maxByOrNull { abs(it - page) }?.let(thumbnails::remove)
+            }
             "panel" -> panelChanged(event)
             "find" -> {
                 findOpen = event.getBoolean("open")
@@ -381,8 +387,8 @@ class InkApp(private val context: Application) : EngineListener {
     /** The desktop's right-click menu, for the text that is selected. */
     fun selectionMenu() {
         val doc = doc(current) ?: return
-        val page = doc.pages.indexOfFirst { it.selections.isNotEmpty() }
-        val box = doc.page(page)?.selections?.first() ?: return
+        val page = doc.pages.indexOfFirst { it.selected.isNotEmpty() }
+        val box = doc.page(page)?.selected?.first() ?: return
         link.send("pointer", "phase" to "menu", "page" to page, "x" to (box[0] + box[2]) / 2,
             "y" to (box[1] + box[3]) / 2)
     }
