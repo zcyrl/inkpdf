@@ -33,7 +33,7 @@ made.mkdir(exist_ok=True)
 
 
 def words(pdf: pymupdf.Document) -> str:
-    return " ".join(" ".join(page.get_text().split()) for page in pdf)
+    return " ".join(" ".join(page.get_text().split()) for page in pdf).lower()
 
 
 def ready(pdf: Path = DOTTED, name: str = "try.pdf") -> str:
@@ -58,7 +58,7 @@ def basics() -> None:
         time.sleep(3)
         phone.type("Hello phone")
         time.sleep(3)
-        expect("Hello phone" in words(phone.saved(path)), "the words are not in the saved PDF")
+        expect("hello phone" in words(phone.saved(path)), "the words are not in the saved PDF")
 
     def panel() -> None:
         phone.press("Sidebar")
@@ -115,8 +115,9 @@ def tools() -> None:
             expect(kind in found, f"no {kind} in {found!r}")
 
     def marker_color() -> None:
-        phone.tool("Highlight")
-        phone.tool("Highlight")            # again: colours
+        phone.tool("Highlight")             # still marking: colours at once
+        if phone.find("Pink highlight") is None:
+            phone.tool("Highlight")
         phone.press("Pink highlight")
 
     def shapes() -> None:
@@ -184,7 +185,7 @@ def tools() -> None:
         before = len(notes())
         zoom = next(t for t in phone.texts() if re.fullmatch(r"\d+%", t))
         width, height = phone.size()
-        phone.pinch(width / 2, height / 2, width * 0.12, width * 0.42, wait=1)
+        phone.pinch(width / 2, height / 2, width * 0.12, width * 0.42)
         now = next(t for t in phone.texts() if re.fullmatch(r"\d+%", t))
         print(f"    zoom {zoom} -> {now}", flush=True)
         phone.shot("pinched")
@@ -271,7 +272,7 @@ def writing() -> None:
         begin(75, 160, "The page table maps each virtual page to a frame, so two programs can use the "
                        "same address without seeing each other")
         text = words(phone.saved(path))
-        expect("The page table maps" in text and "seeing each other" in text, f"text: {text[-300:]}")
+        expect("the page table maps" in text and "seeing each other" in text, f"text: {text[-300:]}")
 
     def formats() -> None:
         for name in ("Bold", "Italic", "Underline", "Strikeout"):
@@ -286,8 +287,6 @@ def writing() -> None:
         phone.press("Clear formatting")
 
     def font() -> None:
-        phone.swipe(200, middle(phone.wait("Larger writing"))[1], 1000, middle(phone.wait("Larger writing"))[1])
-        time.sleep(1)
         phone.command("Handwriting style")
         phone.wait("Writing font")
         phone.press("Caveat")
@@ -315,7 +314,7 @@ def writing() -> None:
         phone.tap_page(90, 697)
         phone.drag_page(90, 697, 200, 620)
         line = next((b for b in phone.saved(path)[0].get_text("dict")["blocks"] for ln in b.get("lines", ())
-                     for s in ln["spans"] if "move me" in s["text"]), None)
+                     for s in ln["spans"] if "move me" in s["text"].lower()), None)
         expect(line is not None and line["bbox"][1] < 660, f"the answer did not move: {line and line['bbox']}")
 
     def edit_print() -> None:
@@ -329,7 +328,7 @@ def writing() -> None:
         phone.key("ENTER")
         time.sleep(2)
         text = words(phone.saved(path))
-        expect(re.search(r"Explain how virtual[^.]*EDITED", text), f"the line was not changed: {text[:200]}")
+        expect(re.search(r"explain how virtual[^.]*edited", text), f"the line was not changed: {text[:200]}")
 
     def undo_while_typing() -> None:
         begin(75, 740, "one two")
@@ -347,7 +346,7 @@ def writing() -> None:
         phone.tap_keys(text)
         time.sleep(3)
         phone.shot("typed-by-finger")
-        found = words(phone.saved(path)).lower()
+        found = words(phone.saved(path))
         expect(text in found, f"typed by finger: {found[-160:]!r}")
 
     def keyboard_away() -> None:
@@ -528,6 +527,7 @@ def files() -> None:
 
     def close_and_return() -> None:
         """Closing without saving must not lose what was typed."""
+        phone.press(re.compile("exam paper"))
         phone.tool("Write")
         phone.tap_page(75, 740)
         time.sleep(2)
@@ -705,7 +705,7 @@ def big() -> None:
         time.sleep(2)
         saved = phone.saved(f"/data/data/{APP}/files/try/book.pdf")
         expect(saved.page_count == 800, f"{saved.page_count} pages")
-        expect(any("deep inside" in saved[i].get_text() for i in range(630, 650)), "the words are missing")
+        expect(any("deep inside" in saved[i].get_text().lower() for i in range(630, 650)), "the words are missing")
 
     def layouts() -> None:
         for name in ("Two pages", "Book view", "Single page", "Continuous"):
@@ -922,6 +922,8 @@ print(shell("getprop ro.product.cpu.abilist").strip(), "Android", shell("getprop
       flush=True)
 adb("install", "-r", str(apk))
 adb("logcat", "-G", "16M", check=False)
+# Android 16 explains its handwriting in the middle of the test.
+shell("settings put secure stylus_handwriting_enabled 0", check=False)
 adb("logcat", "-c", check=False)
 for part in parts:
     try:

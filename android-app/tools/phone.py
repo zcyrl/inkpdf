@@ -6,9 +6,11 @@ the checks in try_app.py do not depend on the size of the screen.
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 import traceback
 import xml.etree.ElementTree as ElementTree
@@ -234,47 +236,21 @@ class Phone:
         self.key("BACK")
         time.sleep(1.2)
 
-    def pinch(self, x: float, y: float, start: float, end: float, wait: float = 0.0) -> None:
+    def pinch(self, x: float, y: float, start: float, end: float) -> None:
         """Two real fingers, moving apart or together around a point."""
-        adb("root")
-        adb("wait-for-device")
+        sdk = Path(os.environ.get("ANDROID_HOME") or os.environ["ANDROID_SDK_ROOT"])
+        android = sorted(sdk.glob("platforms/android-*/android.jar"))[-1]
+        d8 = sorted(sdk.glob("build-tools/*/d8"))[-1]
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(__file__).with_name("Pinch.java")
+            subprocess.run(["javac", "-nowarn", "--release", "8", "-cp", android, "-d", folder, source], check=True)
+            subprocess.run([d8, "--output", folder, "--lib", android, f"{folder}/Pinch.class"], check=True)
+            adb("push", f"{folder}/classes.dex", "/data/local/tmp/pinch.dex")
+        said = shell("CLASSPATH=/data/local/tmp/pinch.dex app_process / Pinch "
+                     f"{x:.0f} {y:.0f} {start:.0f} {end:.0f} 2>&1", check=False)
+        if "pinched" not in said:
+            raise RuntimeError(f"pinching failed: {said[:300]}")
         time.sleep(2)
-        device, right, bottom = self._touchscreen()
-        width, height = self.size()
-
-        def finger(slot: int, at_x: float) -> list[tuple[int, int, int]]:
-            return [(3, 47, slot), (3, 53, int(at_x / width * right)), (3, 54, int(y / height * bottom))]
-
-        events = [*finger(0, x - start), (3, 57, 101), (1, 330, 1), (0, 0, 0)]
-        steps = 14
-        second = [*finger(1, x + start), (3, 57, 102), (0, 0, 0)]
-        moves = []
-        for i in range(1, steps + 1):
-            spread = start + (end - start) * i / steps
-            moves += [*finger(0, x - spread), *finger(1, x + spread), (0, 0, 0)]
-        up = [(3, 47, 1), (3, 57, -1), (3, 47, 0), (3, 57, -1), (1, 330, 0), (0, 0, 0)]
-        # The first finger may already draw a little before the second one lands.
-        early = [*finger(0, x - start + 25), (0, 0, 0), *finger(0, x - start + 45), (0, 0, 0)] if wait else []
-
-        def script(items: list[tuple[int, int, int]]) -> str:
-            return "\n".join(f"sendevent {device} {t} {c} {v}" for t, c, v in items)
-
-        adb("shell", script(events + early + second + moves + up))
-        time.sleep(2)
-
-    def _touchscreen(self) -> tuple[str, int, int]:
-        """The device to write to and its largest x and y. Virtual phones have
-        many; the one ending in 1 belongs to the main screen."""
-        found = []
-        for block in shell("getevent -pl").split("add device ")[1:]:
-            limits = [re.search(rf"ABS_MT_POSITION_{axis}.*max (\d+)", block) for axis in "XY"]
-            if limits[0] and limits[1]:
-                name = re.search(r'name: +"([^"]*)"', block)
-                found.append((not (name and re.search(r"(?<!\d)1$", name[1])), block.split(": ")[1].split()[0],
-                              int(limits[0][1]), int(limits[1][1])))
-        if not found:
-            raise RuntimeError("no touch screen found")
-        return min(found)[1:]
 
     # -- the page --------------------------------------------------------
     def page_box(self) -> tuple[float, float, float]:
@@ -391,6 +367,8 @@ class Phone:
             self.failures.append(f"{name}: {problem} (line {here})")
             print(f"   FAILED: {problem} (line {here})", flush=True)
             self.shot(f"FAILED-{name.replace(' ', '-')}")
+            seen = adb("exec-out", "cat", "/sdcard/window.xml", check=False)
+            (self.out / f"{self.shots:03d}-seen.xml").write_bytes(seen)
             try:
                 self.recover()
             except Exception as again:  # noqa: BLE001

@@ -90,7 +90,9 @@ jobs:
         part: [basics, tools, writing, menus-1, menus-2, files, big, life]
         include:
           - { api: 26, app: inkpdf-virtual-phone-only, part: basics writing }
-          - { api: 30, app: inkpdf-virtual-phone-only, part: basics tools files }
+          - { api: 29, app: inkpdf-virtual-phone-only, part: basics tools files }
+          - { api: 30, app: inkpdf-virtual-phone-only, part: basics }
+          - { api: 33, app: inkpdf-virtual-phone-only, part: writing files }
           - { api: 36, app: inkpdf-virtual-phone-only, part: basics tools life }
           - { api: 36, app: inkpdf-virtual-phone-only, part: big }
     steps:
