@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Compiles PyMuPDF for Android phones (arm64), because nobody publishes it.
 #
-#   tools/build_engine.sh fetch    download the two big files; run it again
+#   tools/build_engine.sh fetch    download the three big files; run it again
 #                                  after a broken connection, it continues
 #   tools/build_engine.sh build    compile; loads a few smaller pieces itself
 #
@@ -18,6 +18,11 @@ pymupdf=2.1
 pymupdf_sha=9ac95f98016e83eafb8f1d786396f9c60e400d559590596e5b2df9eb6384948b
 source=$work/pymupdf-$pymupdf.tar.gz
 
+# The MuPDF that PyMuPDF asks for in its setup.py.
+mupdf=1.28.6
+mupdf_sha=dc85000640a45d90ca9b77b061f6ca67cce0c4d4fbecf8819647baf573eef101
+mupdf_source=$work/mupdf-$mupdf-source.tar.gz
+
 # Python 3.13's own Android build asks for exactly this NDK.
 ndk_zip=$work/android-ndk-r27d-linux.zip
 ndk_size=663956036
@@ -27,6 +32,19 @@ if [ -e "${ANDROID_HOME:-}/ndk/27.3.13750724/package.xml" ]; then
 fi
 ndk=$sdk/ndk/27.3.13750724
 
+verified() {    # sha256 file
+    echo "$1  $2" | sha256sum -c --status 2>/dev/null
+}
+
+download() {    # sha256 file url
+    curl -fL --retry 20 --retry-delay 5 -C - -o "$2" "$3"
+    if ! verified "$1" "$2"; then
+        rm -f "$2"
+        echo "That was not the expected file. Please run this again." >&2
+        exit 1
+    fi
+}
+
 fetch() {
     mkdir -p "$work"
     if ! [ -e "$ndk/package.xml" ] &&
@@ -35,16 +53,16 @@ fetch() {
         curl -fL --retry 20 --retry-delay 5 -C - -o "$ndk_zip" \
             https://dl.google.com/android/repository/android-ndk-r27d-linux.zip
     fi
-    if ! echo "$pymupdf_sha  $source" | sha256sum -c --status 2>/dev/null; then
-        echo "PyMuPDF $pymupdf source, 84 MB"
-        url=$(curl -fsSL "https://pypi.org/pypi/pymupdf/$pymupdf/json" |
-            grep -o 'https://[^"]*\.tar\.gz' | head -1)
-        curl -fL --retry 20 --retry-delay 5 -C - -o "$source" "$url"
-        if ! echo "$pymupdf_sha  $source" | sha256sum -c; then
-            rm -f "$source"
-            echo "That was not the expected file. Please run this again." >&2
-            exit 1
-        fi
+    if ! verified "$pymupdf_sha" "$source"; then
+        echo "PyMuPDF $pymupdf source, 89 MB"
+        download "$pymupdf_sha" "$source" "$(
+            curl -fsSL "https://pypi.org/pypi/pymupdf/$pymupdf/json" |
+                grep -o 'https://[^"]*\.tar\.gz' | head -1)"
+    fi
+    if ! verified "$mupdf_sha" "$mupdf_source"; then
+        echo "MuPDF $mupdf source, 69 MB"
+        download "$mupdf_sha" "$mupdf_source" \
+            "https://github.com/ArtifexSoftware/mupdf-downloads/releases/download/$mupdf/$(basename "$mupdf_source")"
     fi
     echo "Everything big is here: $work"
 }
@@ -61,7 +79,7 @@ build() {
     rm -rf "$work/source" "$work/mupdf" "$work/wheels"
     mkdir -p "$work/source" "$work/mupdf" "$app/engine"
     tar -xf "$source" -C "$work/source" --strip-components=1
-    tar -xf "$work/source/mupdf.tgz" -C "$work/mupdf" --strip-components=1
+    tar -xf "$mupdf_source" -C "$work/mupdf" --strip-components=1
     python3 "$app/tools/patch_pymupdf.py" "$work/source" "$work/mupdf"
 
     # The build asks python-config for flags and would get this computer's.

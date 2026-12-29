@@ -16,7 +16,7 @@ its `_get_…` methods; `InkApp.receive` handles the answers.
 
 ## Building
 
-    tools/build_engine.sh fetch     # about 750 MB, continues where it stopped
+    tools/build_engine.sh fetch     # about 820 MB, continues where it stopped
     tools/build_engine.sh build     # compiles PyMuPDF for Android
     ./gradlew installDebug          # with the phone plugged in
 
