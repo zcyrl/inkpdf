@@ -203,6 +203,7 @@ def tools() -> None:
         phone.pick("View", "Fit width")
 
     def pen_color() -> None:
+        phone.tool("Select")                # Draw while drawing opens its menu
         phone.tool("Draw")
         phone.hold("Draw")
         phone.press("Custom pen color…")
@@ -349,6 +350,19 @@ def writing() -> None:
         found = words(phone.saved(path))
         expect(text in found, f"typed by finger: {found[-160:]!r}")
 
+    def burst_typing() -> None:
+        """The engine is still busy with the first letters when the last one comes."""
+        text = "processes share the machine and the kernel decides who runs next while others wait"
+        for y in (400, 460, 520):
+            phone.tool("Write")
+            phone.tap_page(75, y)
+            time.sleep(2)
+            phone.burst(text)
+            time.sleep(3)
+        phone.shot("burst")
+        found = words(phone.saved(path, 120))
+        expect(found.count(text) == 3, f"typed at once: {found[-400:]!r}")
+
     def keyboard_away() -> None:
         begin(75, 780, "low line")
         phone.shot("low-line")
@@ -369,6 +383,7 @@ def writing() -> None:
     for name, action in (("long answer", wrap), ("format bar", formats), ("symbol", symbol), ("font", font),
                          ("answer chip", finish_and_reopen), ("drag an answer", drag_answer),
                          ("edit the print", edit_print), ("undo while typing", undo_while_typing), ("typing with a finger", finger_typing),
+                         ("typing at once", burst_typing),
                          ("line behind the keyboard", keyboard_away), ("find", find)):
         phone.check(name, action)
 
@@ -454,6 +469,14 @@ def files() -> None:
     phone.fresh()
     phone.launch()
 
+    def return_to_app() -> None:
+        for _ in range(4):
+            if APP in phone.in_front():
+                return
+            phone.back()
+
+    phone.recover = return_to_app
+
     def there(path: str) -> pymupdf.Document:
         return pymupdf.open(stream=adb("exec-out", f"cat '{path}'"), filetype="pdf")
 
@@ -488,13 +511,17 @@ def files() -> None:
         if phone.find("Documents") is None:
             phone.press(re.compile("Show roots|Open navigation drawer"), ours=False)
             phone.shot("folder-roots")
-            phone.press(re.compile("Android SDK|sdk_g?phone|Pixel|Internal|storage", re.I), ours=False)
-        phone.press("Documents", ours=False)
-        phone.press("pages", ours=False)
-        phone.press(re.compile("use this folder", re.I), ours=False)
+            device = phone.find(re.compile("Android SDK|sdk_g?phone|Pixel|Internal|storage", re.I))
+            phone.tap(*middle(device)) if device is not None else phone.press("Downloads", ours=False)
+            time.sleep(2)
+        if phone.find("Documents") is not None:
+            phone.press("Documents", ours=False)
+            phone.press("pages", ours=False)
+        # Android 10 only offers the Downloads folder and words it differently.
+        phone.press(re.compile("use this folder|allow access to", re.I), ours=False)
         phone.press(re.compile("^allow$", re.I), ours=False)
         time.sleep(8)
-        listed = shell("ls /sdcard/Documents/pages")
+        listed = shell("ls /sdcard/Documents/pages /sdcard/Download")
         expect(".png" in listed, f"no pictures: {listed!r}")
 
     def second() -> None:
@@ -527,7 +554,7 @@ def files() -> None:
 
     def close_and_return() -> None:
         """Closing without saving must not lose what was typed."""
-        phone.press(re.compile("exam paper"))
+        phone.press(re.compile("^(. )?exam paper"))
         phone.tool("Write")
         phone.tap_page(75, 740)
         time.sleep(2)
@@ -926,6 +953,7 @@ adb("logcat", "-G", "16M", check=False)
 shell("settings put secure stylus_handwriting_enabled 0", check=False)
 adb("logcat", "-c", check=False)
 for part in parts:
+    phone.recover = lambda: None
     try:
         PARTS[part]()
     except Exception as problem:  # noqa: BLE001 - the log and pictures matter most now

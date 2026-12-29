@@ -21,7 +21,8 @@ import pymupdf
 
 APP = "com.inkpdf.android"
 INSIDE = f"/data/data/{APP}/files/try"
-TROUBLE = re.compile(r"FATAL EXCEPTION| E InkPDF|python\.stderr|E AndroidRuntime|Fatal signal|ANR in " + APP)
+# Android's own tools crash now and then too; theirs name another process.
+TROUBLE = re.compile(rf"E InkPDF|python\.stderr|AndroidRuntime: Process: {APP}|Fatal signal|ANR in {APP}")
 Node = dict[str, str]
 # Bars that scroll sideways when the screen is too narrow for them.
 ROWS = (
@@ -219,6 +220,10 @@ class Phone:
             else:
                 shell("input text " + re.sub(r"([\\\"'`$&|;<>()*?~#!\[\]{}])", r"\\\1", part))
 
+    def burst(self, text: str) -> None:
+        """All letters at once, far faster than anybody types."""
+        shell("input text " + text.replace(" ", "%s"))
+
     def tap_keys(self, text: str) -> None:
         """Types with a finger on Google's keyboard (upright, letters and spaces only)."""
         width, height = self.size()
@@ -381,7 +386,8 @@ class Phone:
     def finish(self) -> None:
         log = adb("logcat", "-d", check=False).decode(errors="replace")
         lines = log.splitlines()
-        trouble = [line for line in lines if TROUBLE.search(line)]
+        trouble = [part for i, line in enumerate(lines) if TROUBLE.search(line)
+                   for part in lines[i:i + (12 if "Process: " in line else 1)]]
         ours = [line for line in lines if re.search(r"inkpdf|python|DEBUG|AndroidRuntime|lowmemory|Killing", line)]
         (self.out / "logcat.txt").write_text("\n".join([*ours[-4000:], "", *lines[-400:]]))
         print("\n".join(trouble[:80]))

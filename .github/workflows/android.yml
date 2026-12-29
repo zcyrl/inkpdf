@@ -76,7 +76,8 @@ jobs:
 
   # Uses the app on virtual phones: android-app/tools/try_app.py says how.
   # Android 15 can run the ARM app on GitHub's Intel machines. Android 13 cannot,
-  # and Android 11 stops at an ordinary instruction it does not know.
+  # and Android 11 stops at an ordinary instruction it does not know. Android 11
+  # also reports no place for what lies at the bottom, so it cannot be driven.
   try:
     name: try ${{ matrix.part }} on ${{ matrix.api }}
     needs: build
@@ -91,10 +92,9 @@ jobs:
         include:
           - { api: 26, app: inkpdf-virtual-phone-only, part: basics writing }
           - { api: 29, app: inkpdf-virtual-phone-only, part: basics tools files }
-          - { api: 30, app: inkpdf-virtual-phone-only, part: basics }
           - { api: 33, app: inkpdf-virtual-phone-only, part: writing files }
-          - { api: 36, app: inkpdf-virtual-phone-only, part: basics tools life }
-          - { api: 36, app: inkpdf-virtual-phone-only, part: big }
+          - { api: 36, app: inkpdf-virtual-phone-only, part: basics tools writing }
+          - { api: 36, app: inkpdf-virtual-phone-only, part: big life }
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7

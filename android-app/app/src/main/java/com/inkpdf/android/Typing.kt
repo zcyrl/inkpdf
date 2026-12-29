@@ -28,6 +28,8 @@ class Typing(private val view: View, private val link: EngineLink) {
     private var multiline = true
     private val text: Editable = SpannableStringBuilder()
     private var batch = 0
+    /** A report that came in the middle of the keyboard's changes. */
+    private var late: JSONObject? = null
     private var sent = ""
     private var sentFrom = 0
     private var sentTo = 0
@@ -56,6 +58,13 @@ class Typing(private val view: View, private val link: EngineLink) {
     /** The engine's report on the open text. */
     fun update(json: JSONObject) {
         val was = active
+        if (was && batch > 0 && json.optBoolean("active")) {
+            // The keyboard is halfway through a change that was not sent yet.
+            // Taking the engine's text now would throw those letters away.
+            late = json
+            return
+        }
+        late = null
         active = json.optBoolean("active")
         if (!active) {
             if (was) {
@@ -144,6 +153,8 @@ class Typing(private val view: View, private val link: EngineLink) {
         info.initialSelStart = start()
         info.initialSelEnd = end()
         batch = 0
+        // A new connection never ends the old one's batch.
+        if (late != null) view.post { if (batch == 0) late?.let(::update) }
         return Connection()
     }
 
@@ -158,6 +169,7 @@ class Typing(private val view: View, private val link: EngineLink) {
         override fun endBatchEdit(): Boolean {
             if (batch > 0) batch--
             sync()
+            if (batch == 0) late?.let(::update)
             return batch > 0
         }
 
