@@ -20,6 +20,14 @@ def replace(path: Path, old: str, new: str) -> None:
     path.write_text(text.replace(old, new))
 
 
+# Python takes this as "running on a phone" and then starts commands with
+# /system/bin/sh, which the build machine does not have.
+SHELL = '''
+import sys
+if hasattr(sys, 'getandroidapilevel'):
+    del sys.getandroidapilevel
+'''
+
 # setup.py runs inside the cross environment, the only place where these can
 # still be changed: cibuildwheel overwrites them after reading its own options.
 ENVIRONMENT = '''
@@ -54,7 +62,9 @@ CONTENTS = '''
 def main() -> None:
     pymupdf, mupdf = map(Path, sys.argv[1:])
     setup = pymupdf / "setup.py"
-    replace(setup, "\nimport pipcl\n", ENVIRONMENT)
+    replace(setup, "\nimport pipcl\n", SHELL + ENVIRONMENT)
+    start = "\nimport wrap.__main__\n"
+    replace(mupdf / "scripts/mupdfwrap.py", start, SHELL + start)
     info = "        ret.append( (code.encode(), 'pymupdf/mupdf_info.py') )\n"
     replace(setup, info, info + CONTENTS)
 
