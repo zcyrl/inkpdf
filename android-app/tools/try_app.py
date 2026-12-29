@@ -140,7 +140,7 @@ except Exception as problem:  # noqa: BLE001 - the pictures and the log are want
 log = adb("logcat", "-d", check=False).decode(errors="replace")
 (out / "logcat.txt").write_text(log)
 trouble = [line for line in log.splitlines()
-           if re.search(r"FATAL EXCEPTION| E InkPDF|python\.stderr|E AndroidRuntime|Fatal signal", line)]
+           if re.search(r"FATAL EXCEPTION| E InkPDF|python\.stderr|E AndroidRuntime|Fatal signal|ANR in " + APP, line)]
 print("\n".join(trouble[:80]))
 if failed or trouble:
     sys.exit(f"FAILED: {failed or 'see the errors above'}")
