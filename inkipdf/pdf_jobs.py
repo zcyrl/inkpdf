@@ -277,6 +277,12 @@ class PdfJobs:
         try:
             base_bytes = path.read_bytes()
             doc = pymupdf.open(stream=base_bytes, filetype="pdf")
+            # MuPDF also opens pictures and e-books by their content, but the
+            # first edit of one ends the whole program.
+            if not doc.is_pdf:
+                raise ValueError("it is a different kind of file, only its name ends in .pdf")
+            if not doc.needs_pass and doc.page_count < 1:
+                raise ValueError("it has no pages")
         except Exception as exc:
             self.emit(
                 "open_error",
@@ -1010,7 +1016,9 @@ class PdfJobs:
                     pass
             doc = temporary_doc
         tmp = target.with_name(target.name + ".inkpdf-tmp")
-        kwargs: dict[str, Any] = {"garbage": 3, "deflate": True}
+        # 3 would compare every object with every other one: half a minute for
+        # 800 pages, to save less than one percent.
+        kwargs: dict[str, Any] = {"garbage": 2, "deflate": True}
         if state.encrypted:
             kwargs["encryption"] = pymupdf.PDF_ENCRYPT_KEEP
         try:
@@ -1083,7 +1091,7 @@ class PdfJobs:
             out.bake(annots=True, widgets=False)
         except Exception:
             pass
-        out.save(target, garbage=3, deflate=True)
+        out.save(target, garbage=2, deflate=True)
         out.close()
         self.emit("export_done", {"doc_id": state.doc_id, "path": str(target)})
 

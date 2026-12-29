@@ -108,6 +108,8 @@ private fun BoxScope.Workspace(app: InkApp, wide: Dp, high: Dp) {
     val writing = keyboard > WindowInsets.navigationBars.getBottom(density)
     val open = app.current != null
     val bars = !app.presenting
+    // On its side a phone has no room for a keyboard, all bars and the page.
+    val tight = writing && high - with(density) { keyboard.toDp() } < 300.dp
     var top by remember { mutableIntStateOf(0) }
     var bottom by remember { mutableIntStateOf(0) }
     val sides = WindowInsets.systemBars.union(WindowInsets.displayCutout)
@@ -155,12 +157,14 @@ private fun BoxScope.Workspace(app: InkApp, wide: Dp, high: Dp) {
 
     if (bars) {
         Column(
-            Modifier.align(Alignment.TopCenter).fillMaxWidth().onSizeChanged { top = it.height }.background(ink.chrome)
+            Modifier.align(Alignment.TopCenter).fillMaxWidth().onSizeChanged { top = it.height }.barBackground(ink)
                 .windowInsetsPadding(sides.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
         ) {
             val oneRow = wide >= 900.dp
-            Header(app, oneRow)
-            if (!oneRow && open) ToolBar(app)
+            if (!tight) {
+                Header(app, oneRow)
+                if (!oneRow && open) ToolBar(app)
+            }
             if (open && app.tool in setOf("write", "edit")) FormatBar(app)
             // A keyboard takes half the screen: leave the rest to the page.
             if (open && !writing) TabBar(app)
@@ -168,7 +172,7 @@ private fun BoxScope.Workspace(app: InkApp, wide: Dp, high: Dp) {
         }
         if (!writing && open) Column(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().onSizeChanged { bottom = it.height }
-                .background(ink.chrome)
+                .barBackground(ink)
                 .windowInsetsPadding(sides.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)),
         ) {
             Box(Modifier.fillMaxWidth().height(1.dp).background(ink.border))
@@ -244,6 +248,10 @@ private fun BoxScope.Workspace(app: InkApp, wide: Dp, high: Dp) {
         AskSheet(app, ask)
     }
 }
+
+/** The desktop's bar colour lets the window behind through, but pages must not show. */
+private fun Modifier.barBackground(ink: InkTheme) =
+    background(ink.dialog).background(ink.canvas).background(ink.chrome)
 
 @Composable
 private fun Welcome(app: InkApp, top: Dp) = Box(

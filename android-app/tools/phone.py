@@ -21,6 +21,15 @@ APP = "com.inkpdf.android"
 INSIDE = f"/data/data/{APP}/files/try"
 TROUBLE = re.compile(r"FATAL EXCEPTION| E InkPDF|python\.stderr|E AndroidRuntime|Fatal signal|ANR in " + APP)
 Node = dict[str, str]
+# Bars that scroll sideways when the screen is too narrow for them.
+ROWS = (
+    ("Menu", "Sidebar", "Undo", "Redo", "Open", "Save", "Find", "Exam timer", "Open the mark scheme side by side",
+     "Show or hide my written answers", "Command palette", "Colour theme", "Fullscreen", "Settings"),
+    ("Scroll", "Select", "Highlight", "Draw", "Note", "Write", "Edit", "Eyedropper", "Eraser", "Shapes", "Stamp"),
+    ("Smaller writing", "Writing size", "Larger writing", "Bold", "Italic", "Underline", "Strikeout", "Blue ink",
+     "Black ink", "Red ink", "Text background", "Handwriting style", "Alignment", "Line spacing", "Bulleted list",
+     "Numbered list", "Change case", "Clear formatting", "Insert symbol or date"),
+)
 
 
 def adb(*args: str, data: bytes | None = None, check: bool = True, timeout: float = 300) -> bytes:
@@ -64,8 +73,10 @@ class Phone:
         return int(re.findall(r"\d+", shell("wm density"))[-1]) / 160
 
     def nodes(self) -> list[Node]:
-        for _ in range(3):
-            adb("shell", "uiautomator dump /sdcard/window.xml", check=False)
+        said = ""
+        for _ in range(4):
+            # Without rm a dump that failed would leave the previous screen.
+            said = shell("rm -f /sdcard/window.xml; uiautomator dump /sdcard/window.xml 2>&1", check=False)
             try:
                 root = ElementTree.fromstring(adb("exec-out", "cat", "/sdcard/window.xml", check=False))
             except ElementTree.ParseError:
@@ -74,6 +85,7 @@ class Phone:
             found = [dict(node.attrib) for node in root.iter("node")]
             if not self._dismiss_complaint(found):
                 return found
+        print(f"    could not read the screen: {said.strip()[:120]}", flush=True)
         return []
 
     def _dismiss_complaint(self, nodes: list[Node]) -> bool:
@@ -139,6 +151,8 @@ class Phone:
 
     def press(self, label: str | re.Pattern[str], seconds: float = 25, pause: float = 1.2,
               ours: bool = True) -> None:
+        if isinstance(label, str) and ours:
+            self.reveal(label)
         self.tap(*middle(self.wait(label, seconds, ours)))
         time.sleep(pause)
 
@@ -150,18 +164,30 @@ class Phone:
     def swipe(self, x0: float, y0: float, x1: float, y1: float, ms: int = 500) -> None:
         shell(f"input swipe {int(x0)} {int(y0)} {int(x1)} {int(y1)} {ms}")
 
-    def bar(self, label: str, beside: str) -> None:
-        """Presses a button on a bar that scrolls sideways, next to a known one."""
+    def reveal(self, label: str) -> None:
+        """Scrolls a bar sideways until this button of it can be pressed."""
+        nodes = self.nodes()
+        row = next((row for row in ROWS if label in row), None)
+        if row is None or self.find(label, nodes) is not None:
+            return
+        beside = next((n for n in nodes if n.get("content-desc") in row), None)
+        if beside is None:
+            return
         width, _ = self.size()
-        if self.find(label) is None:
-            _, y = middle(self.wait(beside))
-            for direction in (1, 1, 1, -1, -1, -1):
-                a, b = (0.85, 0.25) if direction > 0 else (0.25, 0.85)
-                self.swipe(width * a, y, width * b, y, 500)
-                time.sleep(1)
-                if self.find(label) is not None:
-                    break
-        self.press(label)
+        _, y = middle(beside)
+        for a, b in ((0.85, 0.25),) * 4 + ((0.25, 0.85),) * 4:
+            self.swipe(width * a, y, width * b, y, 500)
+            time.sleep(0.8)
+            if self.find(label) is not None:
+                return
+
+    def tool(self, label: str) -> None:
+        """A button of the bars; the same word may stand on something lower down."""
+        self.reveal(label)
+        self.wait(label)
+        found = [n for n in self.nodes() if n.get("content-desc") == label]
+        self.tap(*middle(min(found, key=lambda n: bounds(n)[1])))
+        time.sleep(1.2)
 
     def pick(self, *labels: str) -> None:
         """Presses entries of a menu, scrolling down to each if needed."""
@@ -176,7 +202,7 @@ class Phone:
 
     def command(self, title: str) -> None:
         """Runs a menu entry through the command palette."""
-        self.bar("Command palette", "Menu") if self.find("Command palette") is None else self.press("Command palette")
+        self.press("Command palette")
         self.wait("Type a command, a page number, or a file name…")
         self.type(title)
         time.sleep(0.5)
@@ -184,8 +210,22 @@ class Phone:
         time.sleep(1.5)
 
     def type(self, text: str) -> None:
-        safe = re.sub(r"([\\\"'`$&|;<>()*?~#!\[\]{}])", r"\\\1", text).replace(" ", "%s")
-        shell(f"input text {safe}")
+        # Word by word: all at once comes faster than anybody types.
+        for part in re.findall(r"\S+| +", text):
+            if part.isspace():
+                shell("; ".join(["input keyevent SPACE"] * len(part)))
+            else:
+                shell("input text " + re.sub(r"([\\\"'`$&|;<>()*?~#!\[\]{}])", r"\\\1", part))
+
+    def tap_keys(self, text: str) -> None:
+        """Types with a finger on Google's keyboard (upright, letters and spaces only)."""
+        width, height = self.size()
+        rows = (("qwertyuiop", 0.05, 0.727), ("asdfghjkl", 0.10, 0.787), ("zxcvbnm", 0.20, 0.846))
+        taps = []
+        for letter in text.lower():
+            x, y = next(((left + 0.1 * row.index(letter), at) for row, left, at in rows if letter in row), (0.53, 0.907))
+            taps.append(f"input tap {int(x * width)} {int(y * height)}")
+        shell("; ".join(taps))
 
     def key(self, name: str) -> None:
         shell(f"input keyevent {name}")
@@ -199,11 +239,11 @@ class Phone:
         adb("root")
         adb("wait-for-device")
         time.sleep(2)
-        device, top = self._touchscreen()
+        device, right, bottom = self._touchscreen()
         width, height = self.size()
 
         def finger(slot: int, at_x: float) -> list[tuple[int, int, int]]:
-            return [(3, 47, slot), (3, 53, int(at_x / width * top)), (3, 54, int(y / height * top))]
+            return [(3, 47, slot), (3, 53, int(at_x / width * right)), (3, 54, int(y / height * bottom))]
 
         events = [*finger(0, x - start), (3, 57, 101), (1, 330, 1), (0, 0, 0)]
         steps = 14
@@ -222,15 +262,19 @@ class Phone:
         adb("shell", script(events + early + second + moves + up))
         time.sleep(2)
 
-    def _touchscreen(self) -> tuple[str, int]:
-        device = None
-        for line in shell("getevent -pl").splitlines():
-            if "add device" in line:
-                device = line.split(": ")[1].strip()
-            limit = re.search(r"ABS_MT_POSITION_X.*max (\d+)", line)
-            if limit and device:
-                return device, int(limit[1])
-        raise RuntimeError("no touch screen found")
+    def _touchscreen(self) -> tuple[str, int, int]:
+        """The device to write to and its largest x and y. Virtual phones have
+        many; the one ending in 1 belongs to the main screen."""
+        found = []
+        for block in shell("getevent -pl").split("add device ")[1:]:
+            limits = [re.search(rf"ABS_MT_POSITION_{axis}.*max (\d+)", block) for axis in "XY"]
+            if limits[0] and limits[1]:
+                name = re.search(r'name: +"([^"]*)"', block)
+                found.append((not (name and re.search(r"(?<!\d)1$", name[1])), block.split(": ")[1].split()[0],
+                              int(limits[0][1]), int(limits[1][1])))
+        if not found:
+            raise RuntimeError("no touch screen found")
+        return min(found)[1:]
 
     # -- the page --------------------------------------------------------
     def page_box(self) -> tuple[float, float, float]:
@@ -284,10 +328,22 @@ class Phone:
         began = time.monotonic()
         self.view(path)
         if ready:
-            self.wait("Save", 240)
+            self.opened(recover=False)
             print(f"    open after {time.monotonic() - began:.0f} s", flush=True)
-            time.sleep(4)
         return path
+
+    def opened(self, seconds: float = 120, recover: bool = True) -> None:
+        """Waits for a document; answers the question about unsaved work."""
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            nodes = self.nodes()
+            if self.find("Recover edits", nodes) is not None:
+                self.tap(*middle(self.wait("Yes" if recover else "No")))
+            elif self.find(re.compile("^(Save|Find)$"), nodes) is not None:
+                time.sleep(3)
+                return
+            time.sleep(1)
+        raise RuntimeError(f"no document was open after {seconds:.0f} s")
 
     def launch(self) -> None:
         shell(f"am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER "
@@ -301,10 +357,21 @@ class Phone:
     def inside(self, path: str) -> bytes:
         return adb("exec-out", "run-as", APP, "cat", path)
 
-    def saved(self, path: str) -> pymupdf.Document:
+    def saved(self, path: str, seconds: float = 60) -> pymupdf.Document:
         """Saves and returns the document as it is on the phone."""
+        def stamp() -> str:
+            return shell(f"run-as {APP} stat -c %i:%Y {path}", check=False)
+
+        before = stamp()
         self.press("Save")
-        time.sleep(6)
+        began = time.monotonic()
+        while stamp() == before:
+            if time.monotonic() - began > seconds:
+                raise RuntimeError(f"nothing was saved within {seconds:.0f} s")
+            time.sleep(0.5)
+        if time.monotonic() - began > 5:
+            print(f"    saving took {time.monotonic() - began:.0f} s", flush=True)
+        time.sleep(1)
         return pymupdf.open(stream=self.inside(path), filetype="pdf")
 
     # -- running checks --------------------------------------------------

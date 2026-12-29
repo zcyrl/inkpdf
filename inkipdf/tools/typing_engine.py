@@ -304,6 +304,9 @@ class TextBuffer:
     def redo(self) -> bool:
         return self._swap(self._redo, self._undo)
 
+    def can_redo(self) -> bool:
+        return bool(self._redo)
+
 
 # -- where text goes -----------------------------------------------------
 @dataclass(frozen=True)

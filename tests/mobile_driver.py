@@ -345,6 +345,33 @@ def scenario_fingers(phone: Phone, pdf: Path) -> object:
     return "ok"
 
 
+def scenario_not_a_pdf(phone: Phone, pdf: Path) -> object:
+    """A picture named .pdf used to end the app at the first edit."""
+    import pymupdf
+    picture = pymupdf.open(pdf)[0].get_pixmap().tobytes("png")
+    for content in (picture, b"nothing of the kind", b""):
+        pdf.write_bytes(content)
+        mark = phone.send("open", path=str(pdf))
+        assert "Not a readable PDF" in phone.wait("notice", mark)["text"]
+        phone.settle()
+        assert phone.last("tabs")["rows"] == []
+    return "ok"
+
+
+def scenario_redo_typing(phone: Phone, pdf: Path) -> object:
+    """Undo inside the open answer can be taken back with the Redo button."""
+    phone.open(pdf)
+    phone.command("tool", "write")
+    phone.tap(0, 75, 160)
+    phone.type("hello")
+    assert not phone.last("status")["redo"]
+    phone.command("undo")
+    assert phone.last("status")["redo"]
+    phone.command("redo")
+    assert phone.last("typing")["text"] == "hello"
+    return "ok"
+
+
 def main() -> None:
     name, pdf = sys.argv[1], Path(sys.argv[2])
     phone = Phone(pdf.parent)

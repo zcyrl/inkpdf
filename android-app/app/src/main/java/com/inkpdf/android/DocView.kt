@@ -2,6 +2,7 @@ package com.inkpdf.android
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.view.HapticFeedbackConstants
@@ -34,10 +35,10 @@ private val DRAG_TOOLS = setOf("highlight", "underline", "strikeout", "squiggly"
  */
 @SuppressLint("ViewConstructor")
 class DocView(context: Context, private val app: InkApp, private val reading: Boolean) : View(context) {
-    private val density = resources.displayMetrics.density
-    private val gap = 12 * density
-    private val margin = 8 * density
-    private val painter = PagePainter(density, app.typefaces)
+    private var density = resources.displayMetrics.density
+    private val gap get() = 12 * density
+    private val margin get() = 8 * density
+    private var painter = PagePainter(density, app.typefaces)
     private val shade = Paint().apply { color = 0x78000000 }
     val typing = Typing(this, app.link).also { it.shortcut = ::shortcut }
 
@@ -116,6 +117,17 @@ class DocView(context: Context, private val app: InkApp, private val reading: Bo
         cameraMoved()
     }
 
+    /** "Display size" in Android's settings, or a fold opening to another screen. */
+    override fun onConfigurationChanged(next: Configuration) {
+        super.onConfigurationChanged(next)
+        val now = resources.displayMetrics.density
+        if (now == density) return
+        density = now
+        painter = PagePainter(now, app.typefaces)
+        if (doc?.fit != null) refit() else relayout()
+        cameraMoved()
+    }
+
     /** What the engine asks of the view; see ``MobileView`` in parts.py. */
     fun perform(event: JSONObject) {
         val doc = doc ?: return
@@ -139,7 +151,13 @@ class DocView(context: Context, private val app: InkApp, private val reading: Bo
                 doc.fit = event.getString("mode")
                 refit()
             }
-            "zoom" -> zoomTo(event.getDouble("zoom").toFloat(), width / 2f, middle())
+            "zoom" -> {
+                zoomTo(event.getDouble("zoom").toFloat(), width / 2f, middle())
+                // A reopened document only remembers a number. If that is the page
+                // width, it has to stay the width when the phone is turned.
+                doc.fit = "width"
+                if (!sameScale(fitted(doc), doc.zoom)) doc.fit = null
+            }
             "mode" -> anchored(width / 2f, middle()) {
                 doc.mode = event.getString("mode")
                 if (doc.fit != null) doc.zoom = fitted(doc)

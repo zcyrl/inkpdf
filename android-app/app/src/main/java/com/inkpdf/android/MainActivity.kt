@@ -2,6 +2,7 @@ package com.inkpdf.android
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.os.CancellationSignal
@@ -13,6 +14,7 @@ import android.print.PrintDocumentInfo
 import android.print.PrintManager
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -44,9 +46,11 @@ class MainActivity : ComponentActivity(), Host {
         if (saved == null) open(intent) else if (restarted) app.restore()
         setContent {
             LaunchedEffect(app.theme, app.fullscreen, app.presenting) {
+                // The app's own theme decides, not whether Android is in dark mode.
+                val style = if (app.theme.dark) SystemBarStyle.dark(Color.TRANSPARENT)
+                            else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                enableEdgeToEdge(style, style)
                 val bars = WindowCompat.getInsetsController(window, window.decorView)
-                bars.isAppearanceLightStatusBars = !app.theme.dark
-                bars.isAppearanceLightNavigationBars = !app.theme.dark
                 bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                 val all = WindowInsetsCompat.Type.systemBars()
                 if (app.fullscreen || app.presenting) bars.hide(all) else bars.show(all)

@@ -246,7 +246,7 @@ class MobileMain(MainActions):
             "answers": tab.answers_visible, "selected_write": tab.selected_write_id,
             "selection": bool(tab.view.selected_text()), "mode": tab.view.mode,
             "fit": tab.view.fit_mode, "colors": tab.view.color_mode,
-            "undo": tab.undo.can_undo() or tab.is_typing(), "redo": tab.undo.can_redo(),
+            "undo": tab.undo.can_undo() or tab.is_typing(), "redo": tab.tool.buffer.can_redo() if tab.is_typing() else tab.undo.can_redo(),
             "back": tab.history_pos > 0, "forward": tab.history_pos < len(tab.history) - 1,
         })
 

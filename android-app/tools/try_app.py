@@ -53,7 +53,7 @@ def basics() -> None:
     path = ready()
 
     def write() -> None:
-        phone.press("Write")
+        phone.tool("Write")
         phone.tap_page(250, 310)
         time.sleep(3)
         phone.type("Hello phone")
@@ -77,7 +77,7 @@ def basics() -> None:
         phone.press("Done")
 
     def draw() -> None:
-        phone.press("Draw")
+        phone.tool("Draw")
         phone.drag_page(200, 330, 400, 440)
         # Saving bakes the pen into the page, as on the desktop; the sample has no lines.
         expect(phone.saved(path)[0].get_drawings(), "the stroke is not in the saved PDF")
@@ -104,7 +104,7 @@ def tools() -> None:
     phone.recover = lambda: ready() and None
 
     def text_marks() -> None:
-        phone.press("Highlight")
+        phone.tool("Highlight")
         phone.drag_page(80, 60, 330, 60)
         for name in ("Underline tool", "Strikeout tool", "Squiggly tool"):
             phone.hold("Highlight")
@@ -115,13 +115,13 @@ def tools() -> None:
             expect(kind in found, f"no {kind} in {found!r}")
 
     def marker_color() -> None:
-        phone.press("Highlight")
-        phone.press("Highlight")            # again: colours
+        phone.tool("Highlight")
+        phone.tool("Highlight")            # again: colours
         phone.press("Pink highlight")
 
     def shapes() -> None:
         for number, name in enumerate(("Line", "Arrow", "Rectangle", "Ellipse")):
-            phone.bar("Shapes", "Select")
+            phone.press("Shapes")
             phone.press(name)
             phone.drag_page(80 + 110 * number, 520, 160 + 110 * number, 580)
         found = notes()
@@ -130,7 +130,7 @@ def tools() -> None:
         expect(any("Ellipse" in f or "Circle" in f for f in found), f"ellipse: {found}")
 
     def move_shape() -> None:
-        phone.press("Select")
+        phone.tool("Select")
         x0, y0 = map(int, phone.spot(300, 550))
         x1, y1 = map(int, phone.spot(300, 650))
         if int(shell("getprop ro.build.version.sdk")) >= 30:
@@ -139,7 +139,7 @@ def tools() -> None:
             time.sleep(2)
 
     def note() -> None:
-        phone.press("Note")
+        phone.tool("Note")
         phone.tap_page(480, 250)
         phone.wait("Sticky note")
         phone.type("remember units")
@@ -148,7 +148,7 @@ def tools() -> None:
         time.sleep(1)
         phone.press("OK")
         expect(any("remember units" in f for f in notes()), "the note is not in the list")
-        phone.press("Select")
+        phone.tool("Select")
         phone.tap_page(484, 254)
         phone.wait(re.compile("Note: remember units"), 5)
 
@@ -162,16 +162,16 @@ def tools() -> None:
         expect(any("typed box" in f for f in notes()), "the free text is not in the list")
 
     def stamp() -> None:
-        phone.bar("Stamp", "Select")
+        phone.press("Stamp")
         phone.press("Approved")
         phone.tap_page(400, 720)
         expect(any("Stamp" in f for f in notes()), "no stamp in the list")
 
     def eraser() -> None:
-        phone.press("Draw")
+        phone.tool("Draw")
         phone.drag_page(80, 620, 200, 640)
         before = len(notes())
-        phone.press("Eraser")
+        phone.tool("Eraser")
         phone.drag_page(120, 600, 150, 660)
         expect(len(notes()) == before - 1, "the eraser did not erase one mark")
         phone.press("Undo")
@@ -180,7 +180,7 @@ def tools() -> None:
         expect(len(notes()) == before - 1, "redo did nothing")
 
     def pinch() -> None:
-        phone.press("Draw")
+        phone.tool("Draw")
         before = len(notes())
         zoom = next(t for t in phone.texts() if re.fullmatch(r"\d+%", t))
         width, height = phone.size()
@@ -202,7 +202,7 @@ def tools() -> None:
         phone.pick("View", "Fit width")
 
     def pen_color() -> None:
-        phone.press("Draw")
+        phone.tool("Draw")
         phone.hold("Draw")
         phone.press("Custom pen color…")
         phone.wait("OK")
@@ -214,7 +214,7 @@ def tools() -> None:
         phone.drag_page(80, 760, 300, 780)
 
     def select_text() -> None:
-        phone.press("Select")
+        phone.tool("Select")
         phone.hold_page(150, 104)
         phone.shot("held")
         if phone.find("Copy") is None or phone.find("More…") is None:
@@ -228,7 +228,7 @@ def tools() -> None:
         phone.shot("marked")
 
     def eyedropper() -> None:
-        phone.press("Eyedropper")
+        phone.tool("Eyedropper")
         phone.tap_page(120, 104)
 
     def snapshot() -> None:
@@ -236,7 +236,7 @@ def tools() -> None:
         phone.drag_page(80, 40, 400, 200)
 
     def page_menu() -> None:
-        phone.press("Select")
+        phone.tool("Select")
         phone.hold_page(520, 480)
         phone.wait("Write here", 8)
         phone.back()
@@ -261,7 +261,7 @@ def writing() -> None:
     phone.recover = lambda: ready() and None
 
     def begin(x: float, y: float, text: str) -> None:
-        phone.press("Write")
+        phone.tool("Write")
         phone.tap_page(x, y)
         time.sleep(2)
         phone.type(text)
@@ -277,13 +277,13 @@ def writing() -> None:
         for name in ("Bold", "Italic", "Underline", "Strikeout"):
             phone.press(name, pause=0.7)
         for name in ("Red ink", "Larger writing", "Bulleted list", "Numbered list", "Bulleted list"):
-            phone.bar(name, "Bold")
+            phone.press(name)
         for button, entry in (("Text background", "Soft yellow"), ("Alignment", "Align Center"),
                               ("Line spacing", "1.5× spacing"), ("Change case", "UPPERCASE")):
-            phone.bar(button, "Larger writing")
+            phone.press(button)
             phone.pick(entry)
         phone.shot("formatted")
-        phone.bar("Clear formatting", "Larger writing")
+        phone.press("Clear formatting")
 
     def font() -> None:
         phone.swipe(200, middle(phone.wait("Larger writing"))[1], 1000, middle(phone.wait("Larger writing"))[1])
@@ -295,13 +295,13 @@ def writing() -> None:
         phone.back()
 
     def symbol() -> None:
-        phone.bar("Insert symbol or date", "Larger writing")
+        phone.press("Insert symbol or date")
         phone.pick("Math & Science", "≈")
 
     def finish_and_reopen() -> None:
-        phone.press("Select")
+        phone.tool("Select")
         phone.tap_page(120, 160)
-        phone.wait("Edit", 6)
+        phone.wait("Larger", 6)
         phone.shot("answer-selected")
         phone.press("Larger")
         phone.press("Smaller")
@@ -311,7 +311,7 @@ def writing() -> None:
 
     def drag_answer() -> None:
         begin(75, 700, "move me")
-        phone.press("Select")
+        phone.tool("Select")
         phone.tap_page(90, 697)
         phone.drag_page(90, 697, 200, 620)
         line = next((b for b in phone.saved(path)[0].get_text("dict")["blocks"] for ln in b.get("lines", ())
@@ -319,7 +319,7 @@ def writing() -> None:
         expect(line is not None and line["bbox"][1] < 660, f"the answer did not move: {line and line['bbox']}")
 
     def edit_print() -> None:
-        phone.press("Edit")
+        phone.tool("Edit")
         phone.tap_page(200, 104, twice=True)
         time.sleep(3)
         phone.key("MOVE_END")
@@ -328,12 +328,27 @@ def writing() -> None:
         phone.shot("editing")
         phone.key("ENTER")
         time.sleep(2)
-        expect("EDITED" in words(phone.saved(path)), "the changed line is not in the saved PDF")
+        text = words(phone.saved(path))
+        expect(re.search(r"Explain how virtual[^.]*EDITED", text), f"the line was not changed: {text[:200]}")
 
     def undo_while_typing() -> None:
         begin(75, 740, "one two")
         undone(2)
         phone.press("Redo")
+
+    def finger_typing() -> None:
+        """Every letter has to arrive, however fast the thumbs are."""
+        if int(shell("getprop ro.build.version.sdk")) < 35:
+            return                  # the keys lie elsewhere on older keyboards
+        text = "the quick brown fox jumps over the lazy dog while seven kind wizards make toxic brew"
+        phone.tool("Write")
+        phone.tap_page(75, 340)
+        time.sleep(2)
+        phone.tap_keys(text)
+        time.sleep(3)
+        phone.shot("typed-by-finger")
+        found = words(phone.saved(path)).lower()
+        expect(text in found, f"typed by finger: {found[-160:]!r}")
 
     def keyboard_away() -> None:
         begin(75, 780, "low line")
@@ -354,15 +369,16 @@ def writing() -> None:
 
     for name, action in (("long answer", wrap), ("format bar", formats), ("symbol", symbol), ("font", font),
                          ("answer chip", finish_and_reopen), ("drag an answer", drag_answer),
-                         ("edit the print", edit_print), ("undo while typing", undo_while_typing),
+                         ("edit the print", edit_print), ("undo while typing", undo_while_typing), ("typing with a finger", finger_typing),
                          ("line behind the keyboard", keyboard_away), ("find", find)):
         phone.check(name, action)
 
 
 # -- menus: every entry once -----------------------------------------------
 # These leave the app, close it, or are tried elsewhere with a real result.
-SKIP = {"Open…", "Quit", "Close tab", "Next tab", "Previous tab", "Open another PDF…", "No recent files"}
-CLOSERS = ("Cancel", "No", "OK", "Done", "Close search")
+SKIP = {"Command palette…", "Open…", "Quit", "Close tab", "Next tab", "Previous tab", "Open another PDF…", "No recent files"}
+CLOSERS = ("Got it", "Cancel", "No", "OK", "Done", "Close search")
+NEEDS_BACK = {"Sidebar", "Fullscreen", "Presentation", "Keyboard shortcuts", "Handwriting style…", "About InkPDF"}
 
 
 def menu_titles() -> list[str]:
@@ -386,7 +402,7 @@ def menus(half: int) -> None:
             time.sleep(1)
             if APP not in phone.in_front():
                 phone.back()
-            phone.wait("Save", 15)
+            phone.opened(30)
             return
         words = [t for t in phone.texts() if re.search(r"went wrong|failed:", t)]
         expect(not words, words[0] if words else "")
@@ -398,12 +414,10 @@ def menus(half: int) -> None:
                 break
             phone.tap(*middle(closer))
             time.sleep(1.2)
-        if title in {"Fullscreen", "Presentation", "Keyboard shortcuts", "Handwriting style…"} \
-                or phone.find("Sidebar") is None:
+        if title in NEEDS_BACK and phone.find(re.compile("^(Menu|Command palette)$")) is None or title == "Sidebar":
             phone.back()
-        if title == "Sidebar":
-            phone.back()
-        phone.wait("Command palette", 10) if phone.find("Menu") is None else None
+        phone.reveal("Command palette")
+        phone.wait("Command palette", 10)
 
     for title in menu_titles()[half::2]:
         phone.check(f"menu {re.sub(r'[^a-zA-Z0-9 ]+', '', title)}", lambda title=title: run(title))
@@ -418,9 +432,15 @@ def picker(name: str) -> None:
         phone.press(re.compile("Show roots|Open navigation drawer"), ours=False)
         phone.press("Downloads", ours=False)
         time.sleep(2)
-    phone.press(name, ours=False)
-    phone.wait("Menu", 60)
-    time.sleep(5)
+    # The list still moves while it loads, so the first tap may miss.
+    for _ in range(4):
+        if (node := phone.find(name)) is None:
+            break
+        phone.tap(*middle(node))
+        time.sleep(4)
+        if APP in phone.in_front():
+            break
+    phone.opened()
 
 
 def files() -> None:
@@ -443,15 +463,17 @@ def files() -> None:
         picker("exam paper.pdf")
 
     def write_back() -> None:
-        phone.press("Write")
+        phone.tool("Write")
         phone.tap_page(75, 160)
         time.sleep(2)
         phone.type("written through")
         time.sleep(2)
         phone.press("Save")
-        time.sleep(8)
+        end = time.monotonic() + 40
+        while "written through" not in words(there(outside)):
+            expect(time.monotonic() < end, "the original file did not change")
+            time.sleep(1)
         phone.shot("saved-outside")
-        expect("written through" in words(there(outside)), "the original file did not change")
 
     def save_copy() -> None:
         phone.command("Save a copy")
@@ -464,9 +486,10 @@ def files() -> None:
         phone.command("Export pages as PNG")
         time.sleep(3)
         phone.shot("folder-picker")
-        phone.press(re.compile("Show roots|Open navigation drawer"), ours=False)
-        phone.shot("folder-roots")
-        phone.press(re.compile("Android SDK|sdk_g?phone|Pixel|Internal|storage", re.I), ours=False)
+        if phone.find("Documents") is None:
+            phone.press(re.compile("Show roots|Open navigation drawer"), ours=False)
+            phone.shot("folder-roots")
+            phone.press(re.compile("Android SDK|sdk_g?phone|Pixel|Internal|storage", re.I), ours=False)
         phone.press("Documents", ours=False)
         phone.press("pages", ours=False)
         phone.press(re.compile("use this folder", re.I), ours=False)
@@ -501,28 +524,27 @@ def files() -> None:
                f"no print dialog: {phone.in_front()}")
         phone.shot("print")
         phone.back()
-        phone.wait("Save", 20)
+        phone.opened(30)
 
     def close_and_return() -> None:
         """Closing without saving must not lose what was typed."""
-        phone.press("Write")
+        phone.tool("Write")
         phone.tap_page(75, 740)
         time.sleep(2)
         phone.type("not saved yet")
         time.sleep(2)
         phone.back()
         phone.back()
-        phone.press("Select")
+        phone.tool("Select")
         while (node := phone.find(re.compile("^Close .+pdf|^Close (?!search)"))) is not None:
             phone.tap(*middle(node))
             time.sleep(2)
         phone.shot("welcome")
         phone.press(re.compile("exam paper"))
-        time.sleep(6)
+        time.sleep(3)
+        phone.shot("asked")
+        phone.opened()
         phone.shot("reopened")
-        if phone.find("Yes") is not None:
-            phone.press("Yes")
-            time.sleep(4)
         path = shell(f"run-as {APP} find files/docs -name '*.pdf'").splitlines()
         expect(len(path) >= 2, f"copies: {path}")
 
@@ -535,9 +557,8 @@ def files() -> None:
         phone.fresh()
         shell(f"am start -W -a android.intent.action.SEND -t application/pdf --grant-read-uri-permission "
               f"--eu android.intent.extra.STREAM {uri} -d {uri} -n {APP}/.MainActivity")
-        phone.wait("Save", 120)
-        time.sleep(4)
-        phone.press("Draw")
+        phone.opened(recover=False)
+        phone.tool("Draw")
         width, height = phone.size()
         phone.swipe(width * .3, height * .5, width * .6, height * .55)
         time.sleep(1)
@@ -675,16 +696,14 @@ def big() -> None:
         phone.press("Close search")
 
     def write_and_save() -> None:
-        phone.press("Write")
+        phone.tool("Write")
         phone.press("Menu")
         phone.pick("View", "Fit width")
         phone.tap(width / 2, height * .45)
         time.sleep(3)
         phone.type("deep inside")
         time.sleep(2)
-        phone.press("Save")
-        time.sleep(15)
-        saved = pymupdf.open(stream=phone.inside(f"/data/data/{APP}/files/try/book.pdf"), filetype="pdf")
+        saved = phone.saved(f"/data/data/{APP}/files/try/book.pdf")
         expect(saved.page_count == 800, f"{saved.page_count} pages")
         expect(any("deep inside" in saved[i].get_text() for i in range(630, 650)), "the words are missing")
 
@@ -769,7 +788,7 @@ def life() -> None:
         time.sleep(5)
 
     def landscape() -> None:
-        phone.press("Write")
+        phone.tool("Write")
         phone.tap_page(75, 160)
         time.sleep(2)
         phone.type("before the turn")
@@ -787,7 +806,7 @@ def life() -> None:
 
     def ended() -> None:
         """Android ends apps in the background; nothing may be lost."""
-        phone.press("Write")
+        phone.tool("Write")
         phone.tap_page(75, 740)
         time.sleep(2)
         phone.type("typed but not saved")
@@ -800,10 +819,7 @@ def life() -> None:
         phone.launch()
         time.sleep(20)
         phone.shot("restarted")
-        if phone.find("Yes") is not None:
-            phone.press("Yes")
-        phone.wait("Save", 60)
-        time.sleep(4)
+        phone.opened()
         text = words(phone.saved(f"/data/data/{APP}/files/try/try.pdf"))
         expect("typed but not saved" in text, f"text: {text[-200:]}")
 
@@ -812,7 +828,7 @@ def life() -> None:
         time.sleep(2)
         phone.launch()
         phone.wait("Save", 20)
-        phone.press("Select")
+        phone.tool("Select")
         phone.back()
         time.sleep(2)
         phone.launch()
@@ -821,9 +837,9 @@ def life() -> None:
     def large_letters() -> None:
         shell("settings put system font_scale 1.3")
         time.sleep(5)
-        phone.press("Write")
+        phone.tool("Write")
         phone.shot("large-letters")
-        phone.press("Settings") if phone.find("Settings") else phone.command("Settings")
+        phone.press("Settings")
         phone.shot("large-letters-settings")
         phone.back()
         shell("settings put system font_scale 1.0")
@@ -833,7 +849,7 @@ def life() -> None:
         shell("wm size 720x1280")
         shell("wm density 320")
         time.sleep(6)
-        phone.press("Write")
+        phone.tool("Write")
         phone.shot("small")
         phone.press("Menu")
         phone.pick("View")
