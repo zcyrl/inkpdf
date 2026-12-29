@@ -163,7 +163,8 @@ def try_app() -> None:
     saved.write_bytes(adb("exec-out", "run-as", APP, "cat", f"{inside}/try.pdf"))
     with pymupdf.open(saved) as pdf:
         text = " ".join(" ".join(page.get_text().split()) for page in pdf)
-        strokes = sum(note.type[1] == "Ink" for page in pdf for note in page.annots())
+        # The pen draws into the page itself; the sample has no lines of its own.
+        strokes = sum(len(page.get_drawings()) for page in pdf)
     if WORDS not in text:
         raise RuntimeError(f"{WORDS!r} is not in the saved PDF")
     if not strokes:
