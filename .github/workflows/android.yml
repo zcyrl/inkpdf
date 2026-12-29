@@ -63,11 +63,16 @@ jobs:
         run: INKPDF_PYTHON=$(command -v python) ./gradlew --no-daemon :app:lintDebug
 
   # Installs the app on a virtual phone, opens a PDF, writes on it and saves.
-  # This Android version can run ARM apps on GitHub's Intel machines.
+  # These Android versions can run ARM apps on GitHub's Intel machines; the
+  # translation in Android 11 is too old and stops at an ordinary instruction.
   try:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [33, 35]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -86,7 +91,7 @@ jobs:
       - name: Try the app
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
-          api-level: 30
+          api-level: ${{ matrix.api }}
           target: google_apis
           arch: x86_64
           profile: pixel_5
@@ -95,6 +100,6 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: screenshots
+          name: screenshots-${{ matrix.api }}
           path: screenshots
           retention-days: 5
