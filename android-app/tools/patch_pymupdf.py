@@ -73,6 +73,11 @@ def main() -> None:
     replace(mupdf / "scripts/wrap/state.py",
             "self.linux = self.os_name == 'Linux'",
             "self.linux = self.os_name in ('Linux', 'Android')")
+    # The Python module calls libmupdf directly. MuPDF only links it when the
+    # folder starts with "shared-", but PyMuPDF puts the processor in front.
+    replace(mupdf / "scripts/wrap/__main__.py",
+            "if os.path.basename( build_dirs.dir_so).startswith( 'shared-'):",
+            "if 'shared-' in os.path.basename( build_dirs.dir_so):")
     # The NDK's C++ library has its own name; "stdc++" is a stub there.
     replace(mupdf / "Makelists",
             "ZXINGCPP_LIBS += -lstdc++", "ZXINGCPP_LIBS += -lc++_shared")
