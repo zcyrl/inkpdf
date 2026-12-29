@@ -45,6 +45,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -195,6 +196,23 @@ private fun BoxScope.Workspace(app: InkApp, wide: Dp, high: Dp) {
             if (open && !app.typing && bars && (app.answerSelected || app.status.optBoolean("selection"))) {
                 SelectionChip(app) { app.selectionMenu() }
             }
+        }
+    }
+
+    // The keyboard makes room for the panel and the menus, and comes back after them.
+    // Sheets with a text field are not among them: they need it themselves.
+    val covered = app.panelOpen || when (app.sheet) {
+        is Sheet.Menu, Sheet.Settings, Sheet.InkStyle, Sheet.Shortcuts -> true
+        else -> false
+    }
+    var lowered by remember { mutableStateOf(false) }
+    LaunchedEffect(covered) {
+        if (covered && writing && app.typing) {
+            lowered = true
+            app.writer?.hide()
+        } else if (!covered && lowered) {
+            lowered = false
+            if (app.typing && app.sheet == null) app.writer?.show()
         }
     }
 

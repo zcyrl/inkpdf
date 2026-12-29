@@ -1,9 +1,9 @@
-"""Try the built app on a phone or emulator: open a PDF, write on it, save.
+"""Try the built app on a phone or emulator: open a PDF, write and draw on it, save.
 
     python android-app/tools/try_app.py <apk> <output folder>
 
 Presses the buttons by their labels, keeps a screenshot of every step and
-finally looks for the written words in the PDF on the phone. Needs adb and
+finally looks for the words and the stroke in the PDF on the phone. Needs adb and
 PyMuPDF. The PDF is the app's own private copy; no other files are touched.
 """
 
@@ -82,6 +82,11 @@ def press(label: str, seconds: float = 30) -> None:
     time.sleep(2)
 
 
+def back() -> None:
+    shell("input keyevent BACK")
+    time.sleep(2)
+
+
 def try_app() -> None:
     print(shell("getprop ro.product.cpu.abilist").strip(), flush=True)
     adb("install", "-r", str(apk))
@@ -113,22 +118,38 @@ def try_app() -> None:
     time.sleep(8)
     shot("saved")
 
-    for button in ("Sidebar", "Menu", "Settings"):
-        try:
-            press(button)
-            shot(button.lower())
-        except RuntimeError as problem:
-            print(problem, flush=True)      # off the edge of a narrow bar
-        shell("input keyevent BACK")
-        time.sleep(2)
+    press("Sidebar")
+    shot("sidebar")
+    back()                                  # closes the panel, not the keyboard
+    shot("sidebar-closed")
+    for entry in ("Menu", "View", "Theme"):
+        press(entry)
+        shot(entry.lower())
+    press("Dark Mocha")
+    shot("dark")
+    for entry in ("Menu", "Help", "Settings…"):
+        press(entry)
+    shot("settings")
+    back()
+
+    press("Draw")
+    x, y = width // 3, height // 2
+    shell(f"input swipe {x} {y} {x * 2} {y + height // 12} 600")
+    time.sleep(4)
+    shot("drawn")
+    press("Save")
+    time.sleep(8)
 
     saved = out / "saved.pdf"
     saved.write_bytes(adb("exec-out", "run-as", APP, "cat", f"{inside}/try.pdf"))
     with pymupdf.open(saved) as pdf:
         text = " ".join(" ".join(page.get_text().split()) for page in pdf)
+        strokes = sum(note.type[1] == "Ink" for page in pdf for note in page.annots())
     if WORDS not in text:
         raise RuntimeError(f"{WORDS!r} is not in the saved PDF")
-    print("The written words are in the saved PDF.", flush=True)
+    if not strokes:
+        raise RuntimeError("The pen stroke is not in the saved PDF")
+    print("The written words and the pen stroke are in the saved PDF.", flush=True)
 
 
 try:
