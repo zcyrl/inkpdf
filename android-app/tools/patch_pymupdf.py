@@ -39,6 +39,7 @@ def _android_environment():
     # Android only loads libraries whose name ends in .so.
     env['USE_SONAME'] = 'no'
     env['XLIB_LDFLAGS'] = '-Wl,-soname,libmupdf.so'
+    env['XLIBS'] = '-llog'          # MuPDF writes to Android's log
     # MuPDF's makefile: this is not the build machine's Linux, and what
     # pkg-config finds there does not count.
     env['OS'] = 'Android'
